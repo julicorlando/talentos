@@ -6,8 +6,9 @@ from flask import Blueprint, current_app, g, jsonify, request, send_file
 
 from ..db import agora, q, x
 from ..security import auditar, confere_senha, erro, fecha_sessao, requer
-from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, areas_do_candidato,
-                        caminho_cv, carrega_candidato, formata_vaga)
+from ..analise_cv import analisar, extrair_texto
+from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, aplica_analise_ao_perfil,
+                        areas_do_candidato, caminho_cv, carrega_candidato, formata_vaga)
 from ..triagem import calcula
 
 bp = Blueprint("candidato", __name__, url_prefix="/api/candidato")
@@ -83,8 +84,13 @@ def enviar_cv():
     with open(caminho_cv(nome), "wb") as out:
         out.write(dados)
     original = os.path.basename(f.filename)[:120]
-    x("UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, updated_at = ? WHERE user_id = ?",
-      (nome, original, agora(), agora(), uid))
+    texto = extrair_texto(dados)
+    analise = analisar(texto)
+    x("""UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, cv_texto = ?, cv_analise = ?,
+         updated_at = ? WHERE user_id = ?""",
+      (nome, original, agora(), texto, json.dumps(analise, ensure_ascii=False), agora(), uid))
+    aplica_analise_ao_perfil(uid, analise)
+    recalcula_scores(uid)
     if antigo and antigo["cv_arquivo"]:
         try:
             os.remove(caminho_cv(antigo["cv_arquivo"]))
@@ -112,7 +118,8 @@ def remover_cv():
             os.remove(caminho_cv(c["cv_arquivo"]))
         except OSError:
             pass
-    x("UPDATE candidatos SET cv_arquivo = NULL, cv_nome_original = NULL, cv_enviado_em = NULL WHERE user_id = ?",
+    x("UPDATE candidatos SET cv_arquivo = NULL, cv_nome_original = NULL, cv_enviado_em = NULL, cv_texto = NULL, "
+      "cv_analise = NULL WHERE user_id = ?",
       (g.user["id"],))
     return jsonify(carrega_candidato(g.user["id"]))
 

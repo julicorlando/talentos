@@ -21,7 +21,7 @@ function Moldura({ titulo, texto, children }) {
 const Cadeado = () => (
   <span className="cadeado">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#007879" strokeWidth="2"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
-    Verificação em duas etapas por e-mail
+    Candidatos confirmam o acesso com um código enviado por e-mail
   </span>
 )
 
@@ -111,17 +111,21 @@ export function Entrar() {
 
   const login = async (e) => {
     e.preventDefault(); setErro(''); setOcupado(true)
-    try { setDesafio(await api.post('/auth/login', { email, senha })) } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+    try {
+      const r = await api.post('/auth/login', { email, senha })
+      if (r.usuario) return concluir(r.usuario) // equipe: acesso direto
+      setDesafio(r)
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
   return (
-    <Moldura titulo="Bem-vindo de volta." texto="Candidatos, lojistas e administração acessam pelo mesmo endereço. Cada perfil vê apenas o que lhe é permitido.">
+    <Moldura titulo="Bem-vindo de volta." texto="Candidatos, lojistas, setores internos e administração acessam pelo mesmo endereço. Cada perfil vê apenas o que lhe é permitido.">
       {!desafio ? (
         <form onSubmit={login} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div><span className="eyebrow">Acesso</span><h1 style={{ fontSize: '1.9rem', marginTop: 6 }}>Entrar</h1></div>
           <Campo label="E-mail"><input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></Campo>
           <Campo label="Senha"><input className="input" type="password" autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} /></Campo>
           <Alerta>{erro}</Alerta>
-          <button className="btn bloco lg" disabled={ocupado}>{ocupado ? 'Enviando código…' : 'Continuar'}</button>
+          <button className="btn bloco lg" disabled={ocupado}>{ocupado ? 'Entrando…' : 'Continuar'}</button>
           <div className="row small"><Link to="/recuperar">Esqueci minha senha</Link><span className="spacer" /><Link to="/cadastro">Criar conta de candidato</Link></div>
           <Cadeado />
         </form>

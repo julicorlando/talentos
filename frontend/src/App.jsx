@@ -5,6 +5,7 @@ import { destinoInicial, useAuth } from './lib/auth'
 import { casar, navegar, useRota } from './lib/router'
 import AreaAdmin from './pages/admin/Admin'
 import AreaCandidato from './pages/candidato/Candidato'
+import AreaInterno from './pages/interno/Interno'
 import AreaLojista from './pages/lojista/Lojista'
 import { Cadastro, Entrar, Recuperar, TrocarSenhaObrigatoria } from './pages/public/Auth'
 import Home, { Vagas } from './pages/public/Home'
@@ -46,6 +47,7 @@ export default function App() {
   else if (path === '/recuperar') { pagina = <Recuperar />; rodape = false }
   else if (casar('/candidato/*', path)) { pagina = <Protegida role="candidato"><AreaCandidato /></Protegida>; rodape = false }
   else if (casar('/painel/*', path)) { pagina = <Protegida role="lojista"><AreaLojista /></Protegida>; rodape = false }
+  else if (casar('/interno/*', path)) { pagina = <Protegida role="interno"><AreaInterno /></Protegida>; rodape = false }
   else if (casar('/admin/*', path)) { pagina = <Protegida role="admin"><AreaAdmin /></Protegida>; rodape = false }
   else pagina = <div className="container secao center"><h1>Página não encontrada</h1><p><a href="/">Voltar ao início</a></p></div>
   return (

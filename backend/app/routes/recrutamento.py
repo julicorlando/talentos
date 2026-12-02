@@ -1,15 +1,20 @@
 """Rotas compartilhadas entre admin (acesso total) e lojista (escopo da própria loja)."""
 import csv
 import io
+import json
 import os
+import re
+import secrets
 
-from flask import Blueprint, Response, g, jsonify, request, send_file
+from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from .. import mailer
+
+from ..analise_cv import analisar, extrair_texto
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
-from ..security import auditar, erro, requer
-from ..servicos import (SQL_VAGA, STATUS_LABEL, areas_do_candidato, caminho_cv, carrega_candidato,
-                        formata_candidato, formata_vaga)
+from ..security import auditar, erro, hash_senha, requer
+from ..servicos import (SQL_VAGA, STATUS_LABEL, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
+                        carrega_candidato, formata_candidato, formata_vaga)
 from ..triagem import calcula, norm
 
 bp = Blueprint("recrutamento", __name__, url_prefix="/api/recrutamento")
@@ -56,7 +61,7 @@ def candidato_no_escopo(uid):
 
 # ------------------------------------------------------------------ vagas
 @bp.get("/vagas")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def listar_vagas():
     sql, params = SQL_VAGA + " WHERE 1=1", []
     if not is_admin():
@@ -92,7 +97,7 @@ def _dados_vaga(d):
 
 
 @bp.post("/vagas")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def criar_vaga():
     if not is_admin() and not g.user["pode_publicar"]:
         return erro("Seu usuário não tem permissão para publicar vagas.", 403)
@@ -111,7 +116,7 @@ def criar_vaga():
 
 
 @bp.put("/vagas/<int:vid>")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def editar_vaga(vid):
     v = vaga_no_escopo(vid)
     if not v:
@@ -144,7 +149,7 @@ def excluir_vaga(vid):
 
 
 @bp.get("/vagas/<int:vid>/candidatos")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def candidatos_da_vaga(vid):
     vaga = vaga_no_escopo(vid)
     if not vaga:
@@ -167,7 +172,7 @@ def candidatos_da_vaga(vid):
 
 
 @bp.put("/candidaturas/<int:cid>")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def atualizar_candidatura(cid):
     c = q("SELECT * FROM candidaturas WHERE id = ?", (cid,), one=True)
     if not c or not vaga_no_escopo(c["vaga_id"]):
@@ -193,8 +198,11 @@ def _busca_banco():
         return None, erro("Seu usuário não tem acesso ao banco de talentos. Solicite à administração.", 403)
     a = request.args
     sql = """SELECT u.id, u.nome, u.email, u.created_at, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id
-             WHERE u.role = 'candidato' AND u.ativo = 1 AND u.email_verificado = 1"""
+             WHERE u.role = 'candidato' AND u.ativo = 1 AND (u.email_verificado = 1 OR cd.origem = 'importado')"""
     params = []
+    if a.get("origem") in ("cadastro", "importado"):
+        sql += " AND cd.origem = ?"
+        params.append(a["origem"])
     if not is_admin() or a.get("somente_banco", "1") == "1":
         sql += " AND cd.no_banco = 1"
     perm = areas_permitidas()
@@ -231,7 +239,7 @@ def _busca_banco():
             continue
         if termos:
             texto = norm(" ".join(str(r.get(k) or "") for k in
-                                  ("nome", "habilidades", "resumo", "experiencias", "curso", "cidade", "bairro")))
+                                  ("nome", "habilidades", "resumo", "experiencias", "curso", "cidade", "bairro", "cv_texto")))
             if not all(t in texto for t in termos):
                 continue
         areas = areas_do_candidato(r["id"])
@@ -248,7 +256,7 @@ def _busca_banco():
 
 
 @bp.get("/banco")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def banco():
     out, err = _busca_banco()
     if err:
@@ -258,13 +266,13 @@ def banco():
     por = 30
     resumo = [{k: i.get(k) for k in ("id", "nome", "cidade", "bairro", "areas", "escolaridade_label", "turnos_lista",
                                      "completude", "tem_cv", "disponibilidade_imediata", "primeiro_emprego", "pcd",
-                                     "score", "motivos", "updated_at", "resumo")} for i in out]
+                                     "score", "motivos", "updated_at", "resumo", "importado")} for i in out]
     return jsonify({"total": len(out), "pagina": pagina, "por_pagina": por,
                     "itens": resumo[(pagina - 1) * por: pagina * por]})
 
 
 @bp.get("/banco.csv")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def banco_csv():
     out, err = _busca_banco()
     if err:
@@ -283,7 +291,7 @@ def banco_csv():
 
 
 @bp.get("/candidatos/<int:uid>")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def ver_candidato(uid):
     if not candidato_no_escopo(uid):
         return erro("Candidato não encontrado.", 404)
@@ -305,7 +313,7 @@ def ver_candidato(uid):
 
 
 @bp.get("/candidatos/<int:uid>/cv")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def cv_candidato(uid):
     if not candidato_no_escopo(uid):
         return erro("Candidato não encontrado.", 404)
@@ -316,3 +324,106 @@ def cv_candidato(uid):
     return send_file(caminho_cv(c["cv_arquivo"]), mimetype="application/pdf",
                      download_name=c["cv_nome_original"] or f"curriculo-{uid}.pdf",
                      as_attachment=request.args.get("download") == "1")
+
+
+# ------------------------------------------------------------------ importação interna de PDFs
+def _nome_do_arquivo(nome):
+    base = os.path.splitext(os.path.basename(nome or ""))[0]
+    base = re.sub(r"(?i)(curr[ií]culo|curriculum|vitae|cv)[\s_-]*", " ", base)
+    base = re.sub(r"[_\-.]+", " ", base)
+    base = re.sub(r"\s+", " ", base).strip()
+    return base.title() if len(base) >= 3 else ""
+
+
+@bp.post("/importar")
+@requer("admin", "interno")
+def importar_pdf():
+    """Recebe 1 PDF (os que chegam por e-mail), analisa e cria/atualiza o perfil no banco de talentos."""
+    f = request.files.get("arquivo")
+    if not f or not f.filename:
+        return erro("Selecione um PDF.")
+    limite = current_app.config["MAX_CV_MB"] * 1024 * 1024
+    dados = f.read(limite + 1)
+    if len(dados) > limite:
+        return erro(f"Arquivo maior que {current_app.config['MAX_CV_MB']} MB.")
+    if not dados.startswith(b"%PDF-"):
+        return erro("O arquivo não é um PDF.")
+    texto = extrair_texto(dados)
+    analise = analisar(texto)
+    analise_json = json.dumps(analise, ensure_ascii=False)
+    nome = analise.get("nome") or _nome_do_arquivo(f.filename) or "Candidato sem nome"
+    email = analise.get("email") or ""
+    original = os.path.basename(f.filename)[:120]
+    now = agora()
+
+    existente = q("SELECT u.*, c.origem, c.cv_arquivo FROM users u LEFT JOIN candidatos c ON c.user_id = u.id "
+                  "WHERE u.email = ?", (email,), one=True) if email else None
+    if existente and existente["role"] != "candidato":
+        return erro(f"O e-mail {email} pertence a um usuário da equipe.")
+
+    status = "criado"
+    if existente and existente["origem"] != "importado":
+        uid, status = existente["id"], "ja_cadastrado"  # perfil do próprio candidato: não substitui o CV dele
+    else:
+        arquivo = f"imp_{secrets.token_hex(14)}.pdf"
+        with open(caminho_cv(arquivo), "wb") as out:
+            out.write(dados)
+        if existente:
+            uid, status = existente["id"], "atualizado"
+            if existente["cv_arquivo"]:
+                try:
+                    os.remove(caminho_cv(existente["cv_arquivo"]))
+                except OSError:
+                    pass
+            x("""UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, cv_texto = ?,
+                 cv_analise = ?, updated_at = ? WHERE user_id = ?""", (arquivo, original, now, texto, analise_json, now, uid))
+        else:
+            email_conta = email or f"sem-email-{secrets.token_hex(6)}@importado.invalid"
+            uid = x("""INSERT INTO users (email, nome, senha_hash, role, email_verificado, created_at)
+                       VALUES (?,?,?, 'candidato', 0, ?)""", (email_conta, nome[:120], hash_senha(secrets.token_urlsafe(24)), now))
+            x("""INSERT INTO candidatos (user_id, origem, importado_por, cv_arquivo, cv_nome_original, cv_enviado_em,
+                 cv_texto, cv_analise, no_banco, updated_at) VALUES (?, 'importado', ?, ?, ?, ?, ?, ?, 1, ?)""",
+              (uid, g.user["id"], arquivo, original, now, texto, analise_json, now))
+        aplica_analise_ao_perfil(uid, analise, sobrescrever=(status == "atualizado"))
+        area_forcada = request.form.get("area_id", type=int)
+        if area_forcada and q("SELECT 1 FROM areas WHERE id = ?", (area_forcada,), one=True):
+            x("INSERT OR IGNORE INTO candidato_areas (user_id, area_id) VALUES (?,?)", (uid, area_forcada))
+
+    vaga_id = request.form.get("vaga_id", type=int)
+    score = None
+    if vaga_id:
+        vaga = vaga_no_escopo(vaga_id)
+        if vaga:
+            cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+            score, _ = calcula(cand, areas_do_candidato(uid), vaga)
+            if not q("SELECT 1 FROM candidaturas WHERE vaga_id = ? AND candidato_id = ?", (vaga_id, uid), one=True):
+                x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
+                  (vaga_id, uid, score, now, now))
+    auditar("importou_cv", f"candidato:{uid}", f"{status}: {original}")
+    c = carrega_candidato(uid)
+    return jsonify({"status": status, "candidato_id": uid, "nome": c["nome"],
+                    "email": "" if c["email"].endswith("@importado.invalid") else c["email"],
+                    "telefone": c.get("telefone"), "cidade": c.get("cidade"), "areas": c["areas"],
+                    "escolaridade_label": c["escolaridade_label"], "analise": analise, "score": score,
+                    "arquivo": original})
+
+
+@bp.post("/reanalisar")
+@requer("admin")
+def reanalisar_todos():
+    n = 0
+    for c in q("SELECT user_id, cv_arquivo FROM candidatos WHERE cv_arquivo IS NOT NULL"):
+        try:
+            with open(caminho_cv(c["cv_arquivo"]), "rb") as fh:
+                texto = extrair_texto(fh.read())
+        except OSError:
+            continue
+        x("UPDATE candidatos SET cv_texto = ?, cv_analise = ? WHERE user_id = ?",
+          (texto, json.dumps(analisar(texto), ensure_ascii=False), c["user_id"]))
+        n += 1
+    for cd in q("SELECT c.id, c.candidato_id, v.* FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id"):
+        cand = q("SELECT * FROM candidatos WHERE user_id = ?", (cd["candidato_id"],), one=True)
+        score, _ = calcula(cand, areas_do_candidato(cd["candidato_id"]), cd)
+        x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, cd["id"]))
+    auditar("reanalisou_cvs", "banco", f"{n} PDFs")
+    return jsonify({"ok": True, "analisados": n})

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS lojas (
     segmento TEXT DEFAULT '',
     luc TEXT DEFAULT '',
     contato TEXT DEFAULT '',
+    tipo TEXT NOT NULL DEFAULT 'loja',
     ativo INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin','lojista','candidato')),
+    role TEXT NOT NULL CHECK (role IN ('admin','lojista','interno','candidato')),
     ativo INTEGER NOT NULL DEFAULT 1,
     email_verificado INTEGER NOT NULL DEFAULT 0,
     loja_id INTEGER REFERENCES lojas(id) ON DELETE SET NULL,
@@ -90,6 +91,10 @@ CREATE TABLE IF NOT EXISTS candidatos (
     cv_arquivo TEXT,
     cv_nome_original TEXT,
     cv_enviado_em TEXT,
+    cv_texto TEXT,
+    cv_analise TEXT,
+    origem TEXT NOT NULL DEFAULT 'cadastro',
+    importado_por INTEGER,
     consentimento_em TEXT,
     updated_at TEXT NOT NULL
 );
@@ -209,6 +214,40 @@ def x(sql, params=()):
     return cur.lastrowid
 
 
+SETORES_PADRAO = ["Comercial", "Marketing", "Administrativo", "Estacionamento"]
+
+
+def _colunas(conn, tabela):
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({tabela})")}
+
+
+def _migrar(conn):
+    """Migrações incrementais para bancos criados por versões anteriores."""
+    # 1) papel 'interno' na CHECK da tabela users (SQLite exige recriar a tabela)
+    sql_users = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'users'").fetchone()[0]
+    if "'interno'" not in sql_users:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN")
+        conn.execute(sql_users.replace("CREATE TABLE users", "CREATE TABLE users_nova", 1)
+                     .replace("'admin','lojista','candidato'", "'admin','lojista','interno','candidato'"))
+        conn.execute("INSERT INTO users_nova SELECT * FROM users")
+        conn.execute("DROP TABLE users")
+        conn.execute("ALTER TABLE users_nova RENAME TO users")
+        conn.execute("COMMIT")
+        conn.execute("PRAGMA foreign_keys = ON")
+    # 2) colunas novas
+    novas = {
+        "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
+        "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
+                       ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER")],
+    }
+    for tabela, cols in novas.items():
+        existentes = _colunas(conn, tabela)
+        for nome, tipo in cols:
+            if nome not in existentes:
+                conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+
+
 def init_db(app):
     import os
     os.makedirs(app.config["DATA_DIR"], exist_ok=True)
@@ -216,7 +255,11 @@ def init_db(app):
     conn = connect(app.config["DATABASE_PATH"])
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
+    _migrar(conn)
     if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:
         conn.executemany("INSERT INTO areas (nome) VALUES (?)", [(a,) for a in AREAS_PADRAO])
+    if conn.execute("SELECT COUNT(*) FROM lojas WHERE tipo = 'setor'").fetchone()[0] == 0:
+        conn.executemany("INSERT INTO lojas (nome, segmento, tipo, created_at) VALUES (?, 'Setor interno', 'setor', ?)",
+                         [(s, agora()) for s in SETORES_PADRAO])
     conn.commit()
     conn.close()

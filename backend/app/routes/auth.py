@@ -54,7 +54,9 @@ def cadastro():
     if existente:
         if existente["role"] == "candidato" and not existente["email_verificado"]:
             # Cadastro anterior não confirmado: atualiza a senha e reenvia código
+            # (inclui perfis importados pelo RH a partir de PDFs: o candidato "assume" o perfil)
             x("UPDATE users SET nome = ?, senha_hash = ? WHERE id = ?", (nome, hash_senha(senha), existente["id"]))
+            x("UPDATE candidatos SET consentimento_em = ? WHERE user_id = ?", (agora(), existente["id"]))
             existente = q("SELECT * FROM users WHERE id = ?", (existente["id"],), one=True)
             return jsonify(_desafio(existente, "verificar"))
         return erro("Este e-mail já está cadastrado. Faça login ou recupere sua senha.", 409)
@@ -91,6 +93,14 @@ def login():
     if not user["ativo"]:
         return erro("Usuário desativado. Procure a administração do shopping.", 403)
     x("UPDATE users SET falhas_login = 0, bloqueado_ate = NULL WHERE id = ?", (user["id"],))
+    if user["role"] != "candidato":
+        # Equipe (admin, lojistas e setores internos): acesso direto com e-mail e senha.
+        # O MFA por e-mail é exigido apenas dos candidatos.
+        x("UPDATE users SET email_verificado = 1, ultimo_login = ? WHERE id = ?", (agora(), user["id"]))
+        user = q("SELECT * FROM users WHERE id = ?", (user["id"],), one=True)
+        g.user = user
+        auditar("login", f"user:{user['id']}", user["role"])
+        return abre_sessao(jsonify({"usuario": usuario_publico(user)}), user)
     finalidade = "login" if user["email_verificado"] else "verificar"
     return jsonify(_desafio(user, finalidade))
 
@@ -109,6 +119,7 @@ def verificar():
     if not ok:
         return erro(msg, 400)
     x("UPDATE users SET email_verificado = 1, ultimo_login = ? WHERE id = ?", (agora(), user["id"]))
+    x("UPDATE candidatos SET origem = 'cadastro' WHERE user_id = ? AND origem = 'importado'", (user["id"],))
     user = q("SELECT * FROM users WHERE id = ?", (user["id"],), one=True)
     g.user = user
     auditar("login", f"user:{user['id']}", user["role"])

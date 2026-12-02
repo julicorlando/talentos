@@ -1,3 +1,4 @@
+import json
 import os
 
 from flask import current_app
@@ -44,6 +45,12 @@ def formata_candidato(row, area_ids, incluir_contato=True):
         if b in c:
             c[b] = bool(c[b])
     c.pop("cv_arquivo", None)
+    c.pop("cv_texto", None)
+    try:
+        c["cv_analise"] = json.loads(c["cv_analise"]) if c.get("cv_analise") else None
+    except ValueError:
+        c["cv_analise"] = None
+    c["importado"] = c.get("origem") == "importado"
     if not incluir_contato:
         for k in ("email", "telefone", "linkedin"):
             c.pop(k, None)
@@ -68,6 +75,27 @@ def formata_vaga(v, publico=False):
 SQL_VAGA = """SELECT v.*, l.nome AS loja_nome, l.segmento AS loja_segmento, a.nome AS area_nome,
   (SELECT COUNT(*) FROM candidaturas c WHERE c.vaga_id = v.id) AS total_candidaturas
   FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id LEFT JOIN areas a ON a.id = v.area_id"""
+
+
+def aplica_analise_ao_perfil(uid, analise, sobrescrever=False):
+    """Preenche campos vazios do perfil com o que foi detectado no PDF."""
+    from .db import x
+    c = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    mapa = {"telefone": analise.get("telefone"), "cidade": analise.get("cidade"),
+            "escolaridade": analise.get("escolaridade"),
+            "habilidades": ", ".join(analise.get("habilidades") or [])}
+    sets, params = [], []
+    for campo, valor in mapa.items():
+        if valor and (sobrescrever or not (c.get(campo) or "").strip()):
+            sets.append(f"{campo} = ?")
+            params.append(valor)
+    if sets:
+        x(f"UPDATE candidatos SET {', '.join(sets)} WHERE user_id = ?", (*params, uid))
+    if analise.get("areas") and (sobrescrever or not q("SELECT 1 FROM candidato_areas WHERE user_id = ?", (uid,), one=True)):
+        ids = {a["nome"]: a["id"] for a in q("SELECT id, nome FROM areas WHERE ativo = 1")}
+        for nome in analise["areas"]:
+            if nome in ids:
+                x("INSERT OR IGNORE INTO candidato_areas (user_id, area_id) VALUES (?,?)", (uid, ids[nome]))
 
 
 def caminho_cv(nome_arquivo):

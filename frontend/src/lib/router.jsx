@@ -35,9 +35,9 @@ export function casar(padrao, path) {
   return params
 }
 
-export function Link({ to, children, className, ...rest }) {
+export function Link({ to, children, className, exato, ...rest }) {
   const { path } = useRota()
-  const ativo = to === path || (to !== '/' && path.startsWith(to + '/'))
+  const ativo = to === path || (!exato && to !== '/' && path.startsWith(to + '/'))
   return (
     <a href={to} className={[className, ativo ? 'ativo' : ''].filter(Boolean).join(' ')} {...rest}
       onClick={(e) => {

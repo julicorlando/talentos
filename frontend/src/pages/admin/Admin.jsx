@@ -5,7 +5,7 @@ import { api, dataHoraBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Link, casar, useRota } from '../../lib/router'
 import { TrocarSenha } from '../candidato/Candidato'
-import { BancoTalentos, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
+import { BancoTalentos, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
 
 export default function AreaAdmin() {
   const { usuario } = useAuth()
@@ -14,7 +14,8 @@ export default function AreaAdmin() {
     { to: '/admin', label: 'Visão geral', icone: <Icone d={ICONES.painel} /> },
     { to: '/admin/vagas', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
     { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
-    { to: '/admin/lojas', label: 'Lojas', icone: <Icone d={ICONES.loja} /> },
+    { to: '/admin/importar', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
+    { to: '/admin/lojas', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
     { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
     { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
     { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
@@ -25,6 +26,7 @@ export default function AreaAdmin() {
   if (m) pagina = <VagaCandidatos id={m.id} base="/admin" />
   else if (path === '/admin/vagas') pagina = <VagasGestao base="/admin" />
   else if (path === '/admin/banco') pagina = <BancoTalentos query={query} key={query.toString()} />
+  else if (path === '/admin/importar') pagina = <ImportarPDFs />
   else if (path === '/admin/lojas') pagina = <Lojas />
   else if (path === '/admin/usuarios') pagina = <Usuarios />
   else if (path === '/admin/areas') pagina = <Areas />
@@ -47,7 +49,7 @@ function VisaoGeral() {
         <div className="kpi"><small>Candidatos ativos</small><b>{d.candidatos}</b><span className="small muted">+{d.candidatos_30d} em 30 dias</span></div>
         <div className="kpi"><small>Vagas abertas</small><b>{d.vagas_abertas}</b><span className="small muted">{d.lojas} lojas cadastradas</span></div>
         <div className="kpi"><small>Candidaturas</small><b>{d.candidaturas}</b><span className="small muted">+{d.candidaturas_7d} em 7 dias</span></div>
-        <div className="kpi"><small>Currículos em PDF</small><b>{d.com_cv}</b><span className="small muted">{d.lojistas} lojistas com acesso</span></div>
+        <div className="kpi"><small>Currículos em PDF</small><b>{d.com_cv}</b><span className="small muted">{d.lojistas} usuários de lojas e setores</span></div>
       </div>
       <div className="grid-2">
         <div className="cartao">
@@ -81,22 +83,26 @@ function Lojas() {
   }
   return (
     <>
-      <div className="cabecalho"><h1>Lojas</h1><span className="spacer" /><button className="btn" onClick={() => setEd({ nome: '', segmento: '', luc: '', contato: '', ativo: true })}>+ Nova loja</button></div>
+      <div className="cabecalho"><h1>Lojas e setores internos</h1><span className="spacer" />
+        <button className="btn sec" onClick={() => setEd({ nome: '', segmento: 'Setor interno', luc: '', contato: '', ativo: true, tipo: 'setor' })}>+ Novo setor</button>
+        <button className="btn" onClick={() => setEd({ nome: '', segmento: '', luc: '', contato: '', ativo: true, tipo: 'loja' })}>+ Nova loja</button></div>
       {dados.length === 0 ? <Vazio>Cadastre as lojas do shopping para vincular vagas e lojistas.</Vazio> : (
         <div className="cartao tabela-wrap"><table className="tabela">
-          <thead><tr><th>Loja</th><th>Segmento</th><th>LUC</th><th>Vagas abertas</th><th>Usuários</th><th /></tr></thead>
+          <thead><tr><th>Nome</th><th>Tipo</th><th>Segmento</th><th>LUC</th><th>Vagas abertas</th><th>Usuários</th><th /></tr></thead>
           <tbody>{dados.map((l) => (
             <tr key={l.id} style={{ opacity: l.ativo ? 1 : .5 }}>
               <td><b>{l.nome}</b>{!l.ativo && <span className="tag" style={{ marginLeft: 6 }}>inativa</span>}<div className="small muted">{l.contato}</div></td>
+              <td><span className={'tag ' + (l.tipo === 'setor' ? 'navy' : 'teal')}>{l.tipo === 'setor' ? 'Setor interno' : 'Loja'}</span></td>
               <td>{l.segmento}</td><td>{l.luc}</td><td>{l.vagas_abertas}</td><td>{l.usuarios}</td>
               <td className="row" style={{ justifyContent: 'flex-end' }}>
                 <button className="btn ghost sm" onClick={() => setEd({ ...l, ativo: !!l.ativo })}>Editar</button>
                 <button className="btn ghost sm" onClick={() => setDel(l)}>Excluir</button></td>
             </tr>))}</tbody></table></div>)}
-      {ed && <Modal titulo={ed.id ? 'Editar loja' : 'Nova loja'} onFechar={() => setEd(null)} largura={560}
+      {ed && <Modal titulo={(ed.id ? 'Editar ' : 'Novo(a) ') + (ed.tipo === 'setor' ? 'setor' : 'loja')} onFechar={() => setEd(null)} largura={560}
         rodape={<><button className="btn sec" onClick={() => setEd(null)}>Cancelar</button><button className="btn" onClick={salvar}>Salvar</button></>}>
-        <Campo label="Nome *"><input className="input" value={ed.nome} onChange={(e) => setEd({ ...ed, nome: e.target.value })} /></Campo>
         <div className="grid-2">
+          <Campo label="Nome *"><input className="input" value={ed.nome} onChange={(e) => setEd({ ...ed, nome: e.target.value })} /></Campo>
+          <Campo label="Tipo"><select className="input" value={ed.tipo || 'loja'} onChange={(e) => setEd({ ...ed, tipo: e.target.value })}><option value="loja">Loja</option><option value="setor">Setor interno do shopping</option></select></Campo>
           <Campo label="Segmento"><input className="input" placeholder="Moda, alimentação…" value={ed.segmento || ''} onChange={(e) => setEd({ ...ed, segmento: e.target.value })} /></Campo>
           <Campo label="LUC / piso"><input className="input" value={ed.luc || ''} onChange={(e) => setEd({ ...ed, luc: e.target.value })} /></Campo>
         </div>
@@ -105,7 +111,7 @@ function Lojas() {
         <Alerta>{erro}</Alerta>
       </Modal>}
       {del && <Confirmar titulo="Excluir loja" perigo botao="Excluir" onFechar={() => setDel(null)}
-        texto={`Excluir "${del.nome}"? As vagas da loja passam a aparecer como da administração e os lojistas ficam sem loja. Prefira desativar se houver histórico.`}
+        texto={`Excluir "${del.nome}"? As vagas passam a aparecer como da administração e os lojistas ficam sem loja. Prefira desativar se houver histórico.`}
         onConfirmar={async () => { await api.del(`/admin/lojas/${del.id}`); setDel(null); recarregar() }} />}
     </>
   )
@@ -134,16 +140,16 @@ function Usuarios() {
     <>
       <div className="cabecalho"><h1>Usuários da equipe</h1><span className="spacer" />
         <button className="btn" onClick={() => setEd({ nome: '', email: '', role: 'lojista', loja_id: '', ver_banco: false, pode_publicar: false, area_ids: [], ativo: true })}>+ Novo usuário</button></div>
-      <Alerta tipo="info">Lojistas veem as candidaturas das vagas da própria loja. Com <b>acesso ao banco</b> liberado, também consultam o banco de talentos — limitado às áreas marcadas (nenhuma marcada = todas).</Alerta>
+      <Alerta tipo="info"><b>Lojistas</b> veem as candidaturas das vagas da própria loja. <b>Setores internos</b> (Comercial, Marketing, Administrativo, Estacionamento…) consultam o banco de talentos e podem importar PDFs. Com <b>acesso ao banco</b>, a consulta é limitada às áreas marcadas (nenhuma marcada = todas). Somente candidatos usam código por e-mail no login.</Alerta>
       <div className="cartao tabela-wrap" style={{ marginTop: 16 }}><table className="tabela">
-        <thead><tr><th>Nome</th><th>Perfil</th><th>Loja</th><th>Permissões</th><th>Último acesso</th><th /></tr></thead>
+        <thead><tr><th>Nome</th><th>Perfil</th><th>Loja / setor</th><th>Permissões</th><th>Último acesso</th><th /></tr></thead>
         <tbody>{dados.map((u) => (
           <tr key={u.id} style={{ opacity: u.ativo ? 1 : .5 }}>
             <td><b>{u.nome}</b><div className="small muted">{u.email}</div></td>
-            <td><span className={'tag ' + (u.role === 'admin' ? 'navy' : 'teal')}>{u.role === 'admin' ? 'Administrador' : 'Lojista'}</span>{!u.ativo && <span className="tag" style={{ marginLeft: 4 }}>inativo</span>}</td>
+            <td><span className={'tag ' + ({ admin: 'navy', lojista: 'teal', interno: 'amarelo' }[u.role])}>{{ admin: 'Administrador', lojista: 'Lojista', interno: 'Setor interno' }[u.role]}</span>{!u.ativo && <span className="tag" style={{ marginLeft: 4 }}>inativo</span>}</td>
             <td>{u.loja_nome || '—'}</td>
             <td className="small">{u.role === 'admin' ? 'Acesso total' : <>
-              {u.pode_publicar ? 'Publica vagas' : 'Só visualiza vagas'}<br />
+              {u.role === 'interno' && <>Importa PDFs<br /></>}{u.pode_publicar ? 'Publica vagas' : 'Só visualiza vagas'}<br />
               {u.ver_banco ? `Banco: ${u.area_ids.length ? u.area_ids.map((a) => opcoes?.areas.find((x) => x.id === a)?.nome).filter(Boolean).join(', ') : 'todas as áreas'}` : 'Sem acesso ao banco'}</>}</td>
             <td className="small">{u.ultimo_login ? dataHoraBR(u.ultimo_login) : 'Nunca acessou'}</td>
             <td><div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
@@ -158,19 +164,19 @@ function Usuarios() {
         <div className="grid-2">
           <Campo label="Nome *"><input className="input" value={ed.nome} onChange={(e) => setEd({ ...ed, nome: e.target.value })} /></Campo>
           <Campo label="E-mail *"><input className="input" type="email" disabled={!!ed.id} value={ed.email} onChange={(e) => setEd({ ...ed, email: e.target.value })} /></Campo>
-          <Campo label="Perfil"><select className="input" value={ed.role} onChange={(e) => setEd({ ...ed, role: e.target.value })}>
-            <option value="lojista">Lojista</option><option value="admin">Administrador (acesso total)</option></select></Campo>
-          {ed.role === 'lojista' && <Campo label="Loja *"><select className="input" value={ed.loja_id} onChange={(e) => setEd({ ...ed, loja_id: e.target.value })}>
-            <option value="">Selecione…</option>{lojas?.filter((l) => l.ativo).map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></Campo>}
+          <Campo label="Perfil"><select className="input" value={ed.role} onChange={(e) => setEd({ ...ed, role: e.target.value, loja_id: '', ver_banco: e.target.value === 'interno' ? true : ed.ver_banco })}>
+            <option value="lojista">Lojista</option><option value="interno">Setor interno do shopping</option><option value="admin">Administrador (acesso total)</option></select></Campo>
+          {ed.role !== 'admin' && <Campo label={ed.role === 'interno' ? 'Setor *' : 'Loja *'}><select className="input" value={ed.loja_id} onChange={(e) => setEd({ ...ed, loja_id: e.target.value })}>
+            <option value="">Selecione…</option>{lojas?.filter((l) => l.ativo && (ed.role === 'interno' ? l.tipo === 'setor' : l.tipo !== 'setor')).map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></Campo>}
         </div>
-        {ed.role === 'lojista' && <>
-          <label className="check"><input type="checkbox" checked={ed.pode_publicar} onChange={(e) => setEd({ ...ed, pode_publicar: e.target.checked })} />Pode publicar e editar vagas da loja</label>
+        {ed.role !== 'admin' && <>
+          <label className="check"><input type="checkbox" checked={ed.pode_publicar} onChange={(e) => setEd({ ...ed, pode_publicar: e.target.checked })} />Pode publicar e editar vagas {ed.role === 'interno' ? 'do setor' : 'da loja'}</label>
           <label className="check"><input type="checkbox" checked={ed.ver_banco} onChange={(e) => setEd({ ...ed, ver_banco: e.target.checked })} />Pode consultar o banco de talentos</label>
           {ed.ver_banco && <Campo label="Áreas que pode consultar no banco" ajuda="Nenhuma selecionada = todas as áreas.">
             <Chips opcoes={(opcoes?.areas || []).map((a) => ({ valor: a.id, label: a.nome }))} valor={ed.area_ids} onChange={(v) => setEd({ ...ed, area_ids: v })} /></Campo>}
         </>}
         {ed.id && ed.id !== usuario.id && <label className="check"><input type="checkbox" checked={ed.ativo} onChange={(e) => setEd({ ...ed, ativo: e.target.checked })} />Usuário ativo</label>}
-        {!ed.id && <p className="small muted" style={{ margin: 0 }}>Uma senha provisória será gerada e enviada por e-mail. No primeiro acesso o usuário confirma o código de verificação e define a própria senha.</p>}
+        {!ed.id && <p className="small muted" style={{ margin: 0 }}>Uma senha provisória será gerada e enviada por e-mail. No primeiro acesso o usuário define a própria senha.</p>}
         <Alerta>{erro}</Alerta>
       </Modal>}
       {senha && <Modal titulo="Senha provisória" onFechar={() => setSenha(null)} largura={480} rodape={<button className="btn" onClick={() => setSenha(null)}>Fechar</button>}>
@@ -206,7 +212,7 @@ function Areas() {
 }
 
 // ------------------------------------------------------------------ auditoria
-const ACOES = { login: 'Login', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
+const ACOES = { login: 'Login', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
   status_candidatura: 'Mudou situação', vaga_criada: 'Criou vaga', vaga_editada: 'Editou vaga', vaga_excluida: 'Excluiu vaga', usuario_criado: 'Criou usuário',
   usuario_editado: 'Editou usuário', usuario_excluido: 'Excluiu usuário', senha_resetada: 'Gerou nova senha', loja_criada: 'Criou loja', loja_editada: 'Editou loja',
   loja_excluida: 'Excluiu loja', candidato_excluido: 'Excluiu candidato', candidato_editado: 'Editou candidato', conta_excluida_pelo_titular: 'Candidato excluiu a conta', trocou_senha: 'Trocou senha' }

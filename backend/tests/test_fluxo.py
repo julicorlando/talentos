@@ -27,6 +27,8 @@ def senha_prov(app, email):
 def entrar(app, client, email, senha):
     r = client.post("/api/auth/login", json={"email": email, "senha": senha}, headers=H)
     assert r.status_code == 200, r.json
+    if "usuario" in r.json:  # equipe: sem MFA
+        return r.json["usuario"]
     r = client.post("/api/auth/verificar", json={"desafio": r.json["desafio"], "codigo": ultimo_codigo(app, email)},
                     headers=H)
     assert r.status_code == 200, r.json
@@ -144,6 +146,10 @@ def test_fluxo_completo(app):
     r = anon.post("/api/auth/esqueci", headers=H, json={"email": "naoexiste@ex.com"})
     assert r.status_code == 200 and "desafio" in r.json
 
+    # setores internos já vêm cadastrados
+    setores = [l["nome"] for l in adm.get("/api/admin/lojas").json if l["tipo"] == "setor"]
+    assert setores == sorted(["Administrativo", "Comercial", "Estacionamento", "Marketing"]) or set(setores) == {"Administrativo", "Comercial", "Estacionamento", "Marketing"}
+
     # LGPD: exclusão da conta
     assert cand.post("/api/candidato/excluir-conta", headers=H, json={"senha": "outra456"}).status_code == 200
     assert adm.get("/api/recrutamento/banco").json["total"] == 0
@@ -155,3 +161,111 @@ def test_bloqueio_login(app):
         c.post("/api/auth/login", headers=H, json={"email": "admin@shoppingcarpina.com.br", "senha": "errada"})
     r = c.post("/api/auth/login", headers=H, json={"email": "admin@shoppingcarpina.com.br", "senha": "Admin12345"})
     assert r.status_code == 423
+
+
+def pdf_cv(texto):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    import io
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    y = 800
+    for linha in texto.strip().splitlines():
+        c.drawString(50, y, linha.strip())
+        y -= 16
+    c.save()
+    return buf.getvalue()
+
+
+CV = """
+JOSE CARLOS DA SILVA
+Rua das Flores, 10 - Centro - Carpina/PE
+Telefone: (81) 99876-5432  E-mail: jose.carlos@email.com
+Escolaridade: Ensino Medio Completo (2015)
+Experiencia profissional
+Loja Bom Preco - Operador de caixa - 2016 a 2019
+Atendimento ao cliente, fechamento de caixa, sangria, troco e PDV.
+Mercadinho Central - Repositor de estoque - 2019 - 2023
+Controle de estoque, inventario, recebimento de mercadorias.
+Cursos: Pacote Office, Excel basico. CNH categoria B.
+"""
+
+
+def test_analise_e_importacao(app):
+    from app.analise_cv import analisar, extrair_texto
+    pdf = pdf_cv(CV)
+    a = analisar(extrair_texto(pdf))
+    assert a["tem_texto"] and a["email"] == "jose.carlos@email.com"
+    assert a["nome"] == "Jose Carlos Da Silva", a["nome"]
+    assert a["cidade"] == "Carpina" and a["escolaridade"] == "medio"
+    assert "Caixa / Operador(a)" in a["areas"] and "Estoque / Logística" in a["areas"]
+    assert "excel" in a["habilidades"] and a["anos_experiencia"] >= 6
+
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    setor = next(l for l in adm.get("/api/admin/lojas").json if l["nome"] == "Marketing")
+    vaga = adm.post("/api/recrutamento/vagas", headers=H, json={
+        "titulo": "Operador(a) de caixa", "loja_id": setor["id"], "area_id": areas["Caixa / Operador(a)"], "escolaridade_min": "medio",
+        "palavras_chave": "caixa, sangria, pdv"}).json
+
+    # usuário de setor interno (sem MFA, acesso ao banco)
+    adm.post("/api/admin/usuarios", headers=H, json={"nome": "Ana Marketing", "email": "mkt@ex.com", "role": "interno",
+                                                     "loja_id": setor["id"], "ver_banco": True})
+    mkt = app.test_client()
+    import re as _re
+    senha = _re.search(r"Senha provisória: (\S+)", [m for m in app.extensions["outbox"] if m["para"] == "mkt@ex.com"][-1]["texto"]).group(1)
+    u = entrar(app, mkt, "mkt@ex.com", senha)
+    assert u["role"] == "interno" and u["loja_tipo"] == "setor"
+    mkt.post("/api/auth/trocar-senha", headers=H, json={"senha_atual": senha, "nova_senha": "Marketing123"})
+
+    import io
+    r = mkt.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf), "Curriculo_Jose.pdf")})
+    assert r.status_code == 200, r.json
+    assert r.json["status"] == "criado" and r.json["nome"] == "Jose Carlos Da Silva"
+    assert r.json["cidade"] == "Carpina" and "Caixa / Operador(a)" in r.json["areas"]
+    # reimportar o mesmo e-mail atualiza
+    r = mkt.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf), "cv.pdf")})
+    assert r.json["status"] == "atualizado"
+    # aparece no banco e a triagem usa o PDF
+    b = mkt.get(f"/api/recrutamento/banco?vaga_id={vaga['id']}").json
+    assert b["total"] == 1 and b["itens"][0]["importado"]
+    assert b["itens"][0]["score"] >= 70, b["itens"][0]
+    assert mkt.get("/api/recrutamento/banco?q=sangria").json["total"] == 1   # busca no texto do PDF
+    # lojista não importa
+    assert app.test_client().post("/api/recrutamento/importar", headers=H).status_code == 401
+
+    # o candidato pode assumir o perfil importado ao se cadastrar
+    c = app.test_client()
+    r = c.post("/api/auth/cadastro", headers=H, json={"nome": "José Carlos da Silva", "email": "jose.carlos@email.com",
+                                                      "senha": "senha123", "consentimento": True})
+    assert r.status_code == 200
+    r = c.post("/api/auth/verificar", headers=H, json={"desafio": r.json["desafio"],
+                                                       "codigo": ultimo_codigo(app, "jose.carlos@email.com")})
+    perfil = c.get("/api/candidato/perfil").json
+    assert perfil["tem_cv"] and perfil["cidade"] == "Carpina" and not perfil["importado"]
+
+
+def test_pdf_escaneado():
+    from app.analise_cv import analisar
+    assert analisar("")["tem_texto"] is False
+
+
+def test_migracao_banco_antigo(tmp_path):
+    import sqlite3
+    from app import create_app
+    from app.db import SCHEMA
+    antigo = SCHEMA.replace("'admin','lojista','interno','candidato'", "'admin','lojista','candidato'") \
+        .replace("    tipo TEXT NOT NULL DEFAULT 'loja',\n", "") \
+        .replace("    cv_texto TEXT,\n    cv_analise TEXT,\n    origem TEXT NOT NULL DEFAULT 'cadastro',\n    importado_por INTEGER,\n", "")
+    con = sqlite3.connect(tmp_path / "talentos.db")
+    con.executescript(antigo)
+    con.execute("INSERT INTO users (email, nome, senha_hash, role, created_at) VALUES ('a@b.c','A','x','candidato','2026-01-01T00:00:00Z')")
+    con.commit(); con.close()
+    app = create_app({"DATA_DIR": str(tmp_path), "TESTING": True})
+    con = sqlite3.connect(tmp_path / "talentos.db")
+    assert "'interno'" in con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0]
+    assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+    assert "origem" in {r[1] for r in con.execute("PRAGMA table_info(candidatos)")}

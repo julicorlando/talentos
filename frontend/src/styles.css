@@ -315,3 +315,11 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .detalhe-vaga .lateral-vaga { position: sticky; top: 96px; }
 @media (max-width: 860px) { .detalhe-vaga { grid-template-columns: 1fr; } }
 .texto-longo { white-space: pre-wrap; }
+
+/* análise automática do PDF */
+.analise { border: 1px solid #cfe7e4; background: linear-gradient(180deg, #f3faf9, #fff); border-radius: var(--raio); padding: 16px 18px; }
+.marca-ia { width: 16px; height: 16px; flex: none; background: var(--g-teal); clip-path: polygon(50% 0, 100% 29%, 100% 71%, 50% 100%, 0 71%, 0 29%); }
+
+/* área de soltar arquivos */
+.soltar { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 38px 20px; border: 2px dashed #b9d9d5; border-radius: 6px; background: #f7fbfb; cursor: pointer; text-align: center; transition: background .15s, border-color .15s; }
+.soltar:hover, .soltar.on { background: #e9f4f3; border-color: var(--petroleo); }

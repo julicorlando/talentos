@@ -22,4 +22,4 @@ export function AuthProvider({ children }) {
 
 export const useAuth = () => useContext(Ctx)
 
-export const destinoInicial = (u) => (u?.role === 'admin' ? '/admin' : u?.role === 'lojista' ? '/painel/vagas' : '/candidato')
+export const destinoInicial = (u) => (u?.role === 'admin' ? '/admin' : u?.role === 'lojista' ? '/painel/vagas' : u?.role === 'interno' ? '/interno/banco' : '/candidato')

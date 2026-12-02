@@ -29,8 +29,10 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
       <button className="btn" onClick={salvar} disabled={ocupado}>{ocupado ? 'Salvando…' : 'Salvar vaga'}</button></>}>
       <div className="grid-2">
         <Campo label="Título da vaga *" className="span-2"><input className="input" value={f.titulo} onChange={set('titulo')} placeholder="Ex.: Vendedor(a)" /></Campo>
-        {admin && <Campo label="Loja"><select className="input" value={f.loja_id} onChange={set('loja_id')}>
-          <option value="">Shopping Carpina (administração)</option>{lojas?.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></Campo>}
+        {admin && <Campo label="Loja ou setor"><select className="input" value={f.loja_id} onChange={set('loja_id')}>
+          <option value="">Shopping Carpina (administração)</option>
+          <optgroup label="Setores internos">{lojas?.filter((l) => l.tipo === 'setor').map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</optgroup>
+          <optgroup label="Lojas">{lojas?.filter((l) => l.tipo !== 'setor').map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</optgroup></select></Campo>}
         <Campo label="Área"><select className="input" value={f.area_id} onChange={set('area_id')}>
           <option value="">—</option>{opcoes?.areas.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select></Campo>
         <Campo label="Tipo de contrato"><select className="input" value={f.tipo_contrato} onChange={set('tipo_contrato')}>
@@ -67,7 +69,7 @@ export function VagasGestao({ base }) {
   return (
     <>
       <div className="cabecalho">
-        <h1>{usuario.role === 'admin' ? 'Vagas' : 'Vagas da loja'}</h1><span className="spacer" />
+        <h1>{usuario.role === 'admin' ? 'Vagas' : usuario.role === 'interno' ? 'Vagas do setor' : 'Vagas da loja'}</h1><span className="spacer" />
         <select className="input" style={{ width: 'auto' }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filtrar situação">
           <option value="">Todas</option><option value="aberta">Abertas</option><option value="pausada">Pausadas</option><option value="encerrada">Encerradas</option>
         </select>
@@ -76,7 +78,7 @@ export function VagasGestao({ base }) {
       {carregando && !dados ? <Carregando /> : dados.length === 0 ? <Vazio>Nenhuma vaga cadastrada{usuario.role === 'lojista' && !podeEditar ? '. Solicite à administração a publicação das vagas da sua loja.' : '.'}</Vazio> : (
         <div className="cartao tabela-wrap">
           <table className="tabela">
-            <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja</th>}<th>Área</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
+            <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja / setor</th>}<th>Área</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
             <tbody>{dados.map((v) => (
               <tr key={v.id} className="clicavel" onClick={() => navegar(`${base}/vagas/${v.id}`)}>
                 <td><b>{v.titulo}</b>{v.confidencial && <span className="tag navy" style={{ marginLeft: 8 }}>confidencial</span>}</td>
@@ -173,7 +175,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
     <Gaveta titulo={c?.nome || 'Candidato'} subtitulo={c ? `${c.cidade || ''}${c.bairro ? ' · ' + c.bairro : ''}` : ''} onFechar={onFechar}
       acoes={c && <>
         {c.tem_cv && <a className="btn amarelo sm" href={`/api/recrutamento/candidatos/${id}/cv`} target="_blank" rel="noreferrer">Abrir currículo (PDF)</a>}
-        {c.email && <a className="btn sm" href={`mailto:${c.email}`}>E-mail</a>}
+        {c.email && !c.email.endsWith('@importado.invalid') && <a className="btn sm" href={`mailto:${c.email}`}>E-mail</a>}
         {wpp && c.whatsapp && <a className="btn sm" href={wpp} target="_blank" rel="noreferrer">WhatsApp</a>}
       </>}>
       {carregando ? <Carregando /> : erro ? <Alerta>{erro}</Alerta> : (
@@ -184,9 +186,10 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
             {c.primeiro_emprego && <span className="tag verde">Primeiro emprego</span>}
             {c.pcd && <span className="tag navy">PcD</span>}
             {!c.no_banco && <span className="tag laranja">Fora do banco de talentos</span>}
+            {c.importado && <span className="tag amarelo">Importado de PDF (sem conta)</span>}
           </div>
           <dl className="dl">
-            <dt>E-mail</dt><dd>{c.email}</dd>
+            <dt>E-mail</dt><dd>{c.email?.endsWith('@importado.invalid') ? 'não identificado no PDF' : c.email}</dd>
             <dt>Telefone</dt><dd>{c.telefone}{c.whatsapp ? ' (WhatsApp)' : ''}</dd>
             <dt>Escolaridade</dt><dd>{c.escolaridade_label}{c.curso ? ` — ${c.curso}` : ''}</dd>
             <dt>Turnos</dt><dd>{c.turnos_lista.join(', ') || '—'}</dd>
@@ -194,10 +197,11 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
             {c.linkedin && <><dt>LinkedIn / portfólio</dt><dd><a href={c.linkedin.startsWith('http') ? c.linkedin : 'https://' + c.linkedin} target="_blank" rel="noreferrer">{c.linkedin}</a></dd></>}
             <dt>Atualizado em</dt><dd>{dataBR(c.updated_at)}</dd>
           </dl>
+          <AnaliseCV analise={c.cv_analise} />
           {c.resumo && <div><h3>Resumo</h3><p className="texto-longo">{c.resumo}</p></div>}
           {c.experiencias && <div><h3>Experiências</h3><p className="texto-longo">{c.experiencias}</p></div>}
           {c.habilidades && <div><h3>Habilidades</h3><div className="tags">{c.habilidades.split(',').filter((h) => h.trim()).map((h) => <span key={h} className="tag">{h.trim()}</span>)}</div></div>}
-          {c.candidaturas?.length > 0 && <div><h3>Candidaturas{usuario.role === 'lojista' ? ' na sua loja' : ''}</h3>
+          {c.candidaturas?.length > 0 && <div><h3>Candidaturas{usuario.role === 'lojista' ? ' na sua loja' : usuario.role === 'interno' ? ' no seu setor' : ''}</h3>
             <table className="tabela"><tbody>{c.candidaturas.map((x) => <tr key={x.id}><td>{x.titulo}<div className="small muted">{x.loja_nome}</div></td><td>{dataBR(x.created_at)}</td><td><Status valor={x.status} label={x.status_label} /></td></tr>)}</tbody></table></div>}
           {usuario.role === 'admin' && (
             <div className="row" style={{ borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
@@ -220,7 +224,7 @@ export function BancoTalentos({ query }) {
   const { usuario, opcoes } = useAuth()
   const admin = usuario.role === 'admin'
   const [f, setF] = useState({ q: '', area: '', escolaridade: '', turno: '', cidade: '', disponibilidade_imediata: false,
-    primeiro_emprego: false, pcd: false, com_cv: false, vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
+    primeiro_emprego: false, pcd: false, com_cv: false, origem: '', vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
   const [pagina, setPagina] = useState(1)
   const [aberto, setAberto] = useState(null)
   const fAtrasado = useAtraso(f)
@@ -228,11 +232,14 @@ export function BancoTalentos({ query }) {
   const { dados, carregando, erro, recarregar } = useDados(() => api.get('/recrutamento/banco' + qs({ ...fAtrasado, pagina })), [fAtrasado, pagina])
   const set = (k) => (e) => { setPagina(1); setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }) }
 
+  const podeImportar = admin || usuario.role === 'interno'
+  const base = admin ? '/admin' : usuario.role === 'interno' ? '/interno' : '/painel'
   if (!admin && !usuario.ver_banco) return <><div className="cabecalho"><h1>Banco de talentos</h1></div><Alerta tipo="aviso">Seu usuário ainda não tem acesso ao banco de talentos. Solicite a liberação à administração do shopping.</Alerta></>
   const totalPag = dados ? Math.max(1, Math.ceil(dados.total / dados.por_pagina)) : 1
   return (
     <>
       <div className="cabecalho"><h1>{admin ? 'Candidatos e banco de talentos' : 'Banco de talentos'}</h1><span className="spacer" />
+        {podeImportar && <Link to={`${base}/importar`} className="btn sec">Importar PDFs</Link>}
         <a className="btn sec" href={'/api/recrutamento/banco.csv' + qs(f)}>Exportar CSV</a></div>
       <div className="cartao" style={{ marginBottom: 18 }}>
         <div className="grid-3">
@@ -243,7 +250,8 @@ export function BancoTalentos({ query }) {
           <Campo label="Escolaridade mínima"><select className="input" value={f.escolaridade} onChange={set('escolaridade')}><option value="">Qualquer</option>{opcoes?.escolaridades.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Turno"><select className="input" value={f.turno} onChange={set('turno')}><option value="">Qualquer</option>{opcoes?.turnos.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Cidade"><input className="input" value={f.cidade} onChange={set('cidade')} /></Campo>
-          <div className="span-2" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', paddingBottom: 8 }}>
+          <Campo label="Origem"><select className="input" value={f.origem} onChange={set('origem')}><option value="">Todos</option><option value="cadastro">Cadastrados no site</option><option value="importado">Importados de PDF</option></select></Campo>
+          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', paddingBottom: 8 }}>
             <label className="check"><input type="checkbox" checked={f.disponibilidade_imediata} onChange={set('disponibilidade_imediata')} />Disponível já</label>
             <label className="check"><input type="checkbox" checked={f.primeiro_emprego} onChange={set('primeiro_emprego')} />Primeiro emprego</label>
             <label className="check"><input type="checkbox" checked={f.pcd} onChange={set('pcd')} />PcD</label>
@@ -262,7 +270,7 @@ export function BancoTalentos({ query }) {
                 <tbody>{dados.itens.map((c) => (
                   <tr key={c.id} className="clicavel" onClick={() => setAberto(c.id)}>
                     {f.vaga_id && <td><Score valor={c.score} motivos={c.motivos} /></td>}
-                    <td><b>{c.nome}</b><div className="small muted">{c.cidade}{c.bairro ? ` · ${c.bairro}` : ''}</div></td>
+                    <td><b>{c.nome}</b>{c.importado && <span className="tag amarelo" style={{ marginLeft: 6 }}>PDF</span>}<div className="small muted">{c.cidade}{c.bairro ? ` · ${c.bairro}` : ''}</div></td>
                     <td className="small">{c.areas.join(', ')}</td>
                     <td className="small">{c.escolaridade_label}</td>
                     <td className="small">{c.turnos_lista.join(', ')}</td>
@@ -279,6 +287,113 @@ export function BancoTalentos({ query }) {
         </>
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} onAlterado={recarregar} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ análise automática do PDF
+export function AnaliseCV({ analise, titulo = 'Análise automática do currículo (PDF)' }) {
+  const { opcoes } = useAuth()
+  if (!analise) return null
+  const esc = opcoes?.escolaridades.find((e) => e.valor === analise.escolaridade)?.label
+  return (
+    <div className="analise">
+      <div className="row" style={{ marginBottom: 10 }}>
+        <span className="marca-ia" aria-hidden="true" />
+        <b>{titulo}</b>
+      </div>
+      {!analise.tem_texto ? <Alerta tipo="aviso">{analise.aviso}</Alerta> : (
+        <dl className="dl">
+          {analise.areas?.length > 0 && <><dt>Áreas identificadas</dt><dd><div className="tags">{analise.areas.map((a) => <span key={a} className="tag teal">{a}</span>)}</div></dd></>}
+          {esc && <><dt>Escolaridade detectada</dt><dd>{esc}</dd></>}
+          {analise.anos_experiencia > 0 && <><dt>Experiência estimada</dt><dd>≈ {String(analise.anos_experiencia).replace('.', ',')} ano(s)</dd></>}
+          {analise.cidade && <><dt>Cidade citada</dt><dd>{analise.cidade}</dd></>}
+          {analise.cnh && <><dt>CNH</dt><dd>Mencionada no currículo</dd></>}
+          {analise.habilidades?.length > 0 && <><dt>Habilidades</dt><dd><div className="tags">{analise.habilidades.map((h) => <span key={h} className="tag">{h}</span>)}</div></dd></>}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ importação de PDFs recebidos por e-mail
+const STATUS_IMPORT = { criado: ['Novo no banco', 'teal'], atualizado: ['Atualizado', 'amarelo'], ja_cadastrado: ['Já tinha cadastro', 'navy'], erro: ['Erro', 'laranja'], enviando: ['Analisando…', ''] }
+
+export function ImportarPDFs() {
+  const { opcoes, usuario } = useAuth()
+  const toast = useToast()
+  const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
+  const [area, setArea] = useState('')
+  const [vaga, setVaga] = useState('')
+  const [itens, setItens] = useState([])
+  const [arrastando, setArrastando] = useState(false)
+  const [aberto, setAberto] = useState(null)
+  const [ocupado, setOcupado] = useState(false)
+
+  const processar = async (files) => {
+    const pdfs = [...files].filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
+    if (!pdfs.length) return
+    setOcupado(true)
+    const base = Date.now()
+    const novos = pdfs.map((f, i) => ({ id: base + i, arquivo: f.name, status: 'enviando' }))
+    setItens((it) => [...novos, ...it])
+    for (let i = 0; i < pdfs.length; i++) {
+      const fd = new FormData()
+      fd.append('arquivo', pdfs[i])
+      if (area) fd.append('area_id', area)
+      if (vaga) fd.append('vaga_id', vaga)
+      let res
+      try {
+        const r = await fetch('/api/recrutamento/importar', { method: 'POST', body: fd, headers: { 'X-Requested-With': 'talentos' }, credentials: 'same-origin' })
+        const d = await r.json().catch(() => ({}))
+        res = r.ok ? d : { status: 'erro', erro: d.erro || 'Falha no envio' }
+      } catch { res = { status: 'erro', erro: 'Falha de conexão' } }
+      setItens((it) => it.map((x) => (x.id === novos[i].id ? { ...x, ...res, arquivo: novos[i].arquivo } : x)))
+    }
+    setOcupado(false)
+  }
+
+  return (
+    <>
+      <div className="cabecalho"><h1>Importar currículos (PDF)</h1><span className="spacer" />
+        {usuario.role === 'admin' && <button className="btn ghost sm" onClick={async () => { const r = await api.post('/recrutamento/reanalisar'); toast(`${r.analisados} PDF(s) reanalisado(s) e triagens recalculadas.`) }}>Reanalisar todos os PDFs</button>}</div>
+      <p className="muted" style={{ maxWidth: 760 }}>Arraste os PDFs que chegam pelo e-mail. O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
+      <div className="cartao" style={{ marginBottom: 18 }}>
+        <div className="grid-2" style={{ marginBottom: 16 }}>
+          <Campo label="Área (opcional)" ajuda="Adicionada a todos os PDFs deste envio, além das detectadas."><select className="input" value={area} onChange={(e) => setArea(e.target.value)}>
+            <option value="">Detectar automaticamente</option>{opcoes?.areas.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select></Campo>
+          <Campo label="Vincular a uma vaga (opcional)" ajuda="Cria a candidatura e calcula a aderência."><select className="input" value={vaga} onChange={(e) => setVaga(e.target.value)}>
+            <option value="">Só banco de talentos</option>{vagas?.map((v) => <option key={v.id} value={v.id}>{v.titulo}{v.loja_nome ? ` · ${v.loja_nome}` : ''}</option>)}</select></Campo>
+        </div>
+        <label className={'soltar ' + (arrastando ? 'on' : '')}
+          onDragOver={(e) => { e.preventDefault(); setArrastando(true) }} onDragLeave={() => setArrastando(false)}
+          onDrop={(e) => { e.preventDefault(); setArrastando(false); processar(e.dataTransfer.files) }}>
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#007879" strokeWidth="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+          <b>{ocupado ? 'Analisando os arquivos…' : 'Arraste os PDFs aqui ou clique para selecionar'}</b>
+          <span className="small muted">Vários arquivos de uma vez · até 5 MB cada</span>
+          <input type="file" accept="application/pdf" multiple hidden onChange={(e) => { processar(e.target.files); e.target.value = '' }} />
+        </label>
+      </div>
+      {itens.length > 0 && (
+        <div className="cartao tabela-wrap">
+          <table className="tabela">
+            <thead><tr><th>Arquivo</th><th>Resultado</th><th>Nome identificado</th><th>Contato</th><th>Áreas</th><th>Escolaridade</th>{vaga && <th>Aderência</th>}</tr></thead>
+            <tbody>{itens.map((x) => (
+              <tr key={x.id} className={x.candidato_id ? 'clicavel' : ''} onClick={() => x.candidato_id && setAberto(x.candidato_id)}>
+                <td className="small">{x.arquivo}</td>
+                <td><span className={'tag ' + (STATUS_IMPORT[x.status]?.[1] || '')}>{STATUS_IMPORT[x.status]?.[0] || x.status}</span>
+                  {x.erro && <div className="small" style={{ color: 'var(--erro)' }}>{x.erro}</div>}
+                  {x.analise && !x.analise.tem_texto && <div className="small" style={{ color: 'var(--ocre)' }}>PDF escaneado: revisar</div>}</td>
+                <td><b>{x.nome}</b></td>
+                <td className="small">{x.email}<br />{x.telefone}</td>
+                <td className="small">{x.areas?.join(', ')}</td>
+                <td className="small">{x.escolaridade_label}</td>
+                {vaga && <td>{x.score != null && <Score valor={x.score} />}</td>}
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+      {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} />}
     </>
   )
 }

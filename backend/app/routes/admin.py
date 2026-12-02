@@ -31,20 +31,22 @@ def painel():
         "candidaturas": n("SELECT COUNT(*) n FROM candidaturas"),
         "candidaturas_7d": n("SELECT COUNT(*) n FROM candidaturas WHERE created_at >= date('now','-7 day')"),
         "lojas": n("SELECT COUNT(*) n FROM lojas WHERE ativo = 1"),
-        "lojistas": n("SELECT COUNT(*) n FROM users WHERE role = 'lojista' AND ativo = 1"),
+        "lojistas": n("SELECT COUNT(*) n FROM users WHERE role IN ('lojista','interno') AND ativo = 1"),
         "por_area": por_area, "por_status": por_status, "cadastros_30d": cadastros,
     })
 
 
 # ------------------------------------------------------------------ lojas
 @bp.get("/lojas")
-@requer("admin", "lojista")
+@requer("admin", "lojista", "interno")
 def lojas():
     rows = q("""SELECT l.*, (SELECT COUNT(*) FROM vagas v WHERE v.loja_id = l.id AND v.status = 'aberta') AS vagas_abertas,
-                (SELECT COUNT(*) FROM users u WHERE u.loja_id = l.id AND u.role = 'lojista') AS usuarios
-                FROM lojas l ORDER BY l.nome""")
+                (SELECT COUNT(*) FROM users u WHERE u.loja_id = l.id AND u.role IN ('lojista','interno')) AS usuarios
+                FROM lojas l ORDER BY l.tipo DESC, l.nome""")
     if g.user["role"] != "admin":
         rows = [r for r in rows if r["id"] == g.user["loja_id"]]
+    for r in rows:
+        r["tipo"] = r.get("tipo") or "loja"
     return jsonify(rows)
 
 
@@ -55,8 +57,9 @@ def criar_loja():
     nome = (d.get("nome") or "").strip()
     if len(nome) < 2:
         return erro("Informe o nome da loja.")
-    lid = x("INSERT INTO lojas (nome, segmento, luc, contato, created_at) VALUES (?,?,?,?,?)",
-            (nome, d.get("segmento", ""), d.get("luc", ""), d.get("contato", ""), agora()))
+    tipo = "setor" if d.get("tipo") == "setor" else "loja"
+    lid = x("INSERT INTO lojas (nome, segmento, luc, contato, tipo, created_at) VALUES (?,?,?,?,?,?)",
+            (nome, d.get("segmento", ""), d.get("luc", ""), d.get("contato", ""), tipo, agora()))
     auditar("loja_criada", f"loja:{lid}", nome)
     return jsonify(q("SELECT * FROM lojas WHERE id = ?", (lid,), one=True))
 
@@ -73,8 +76,10 @@ def editar_loja(lid):
             atual[k] = str(d[k] or "").strip()
     if "ativo" in d:
         atual["ativo"] = 1 if d["ativo"] else 0
-    x("UPDATE lojas SET nome = ?, segmento = ?, luc = ?, contato = ?, ativo = ? WHERE id = ?",
-      (atual["nome"], atual["segmento"], atual["luc"], atual["contato"], atual["ativo"], lid))
+    if d.get("tipo") in ("loja", "setor"):
+        atual["tipo"] = d["tipo"]
+    x("UPDATE lojas SET nome = ?, segmento = ?, luc = ?, contato = ?, ativo = ?, tipo = ? WHERE id = ?",
+      (atual["nome"], atual["segmento"], atual["luc"], atual["contato"], atual["ativo"], atual["tipo"], lid))
     auditar("loja_editada", f"loja:{lid}", atual["nome"])
     return jsonify(atual)
 
@@ -121,6 +126,9 @@ def editar_area(aid):
 
 
 # ------------------------------------------------------------------ usuários da equipe (admin / lojista)
+PERFIL_NOME = {"admin": "Administrador", "lojista": "Lojista", "interno": "Setor interno"}
+
+
 def _senha_provisoria():
     alfa = string.ascii_letters + string.digits
     while True:
@@ -135,15 +143,16 @@ def _usuario_equipe(u):
     for b in ("ativo", "ver_banco", "pode_publicar", "email_verificado"):
         out[b] = bool(out[b])
     out["area_ids"] = [r["area_id"] for r in q("SELECT area_id FROM lojista_areas WHERE user_id = ?", (u["id"],))]
-    loja = q("SELECT nome FROM lojas WHERE id = ?", (u["loja_id"],), one=True) if u["loja_id"] else None
+    loja = q("SELECT nome, tipo FROM lojas WHERE id = ?", (u["loja_id"],), one=True) if u["loja_id"] else None
     out["loja_nome"] = loja["nome"] if loja else None
+    out["loja_tipo"] = loja["tipo"] if loja else None
     return out
 
 
 @bp.get("/usuarios")
 @requer("admin")
 def usuarios():
-    rows = q("SELECT * FROM users WHERE role IN ('admin','lojista') ORDER BY role, nome")
+    rows = q("SELECT * FROM users WHERE role IN ('admin','lojista','interno') ORDER BY role, nome")
     return jsonify([_usuario_equipe(u) for u in rows])
 
 
@@ -162,23 +171,23 @@ def criar_usuario():
     nome = (d.get("nome") or "").strip()
     email = (d.get("email") or "").strip().lower()
     role = d.get("role")
-    if role not in ("admin", "lojista"):
+    if role not in ("admin", "lojista", "interno"):
         return erro("Perfil inválido.")
     if len(nome) < 3 or not EMAIL_RE.match(email):
         return erro("Informe nome e e-mail válidos.")
     if q("SELECT id FROM users WHERE email = ?", (email,), one=True):
         return erro("Já existe um usuário com este e-mail.")
     loja_id = int(d["loja_id"]) if d.get("loja_id") else None
-    if role == "lojista" and not loja_id:
-        return erro("Selecione a loja do lojista.")
+    if role in ("lojista", "interno") and not loja_id:
+        return erro("Selecione a loja ou o setor do usuário.")
     senha = _senha_provisoria()
     uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, trocar_senha, created_at)
                VALUES (?,?,?,?,?,?,?,1,?)""",
-            (email, nome, hash_senha(senha), role, loja_id if role == "lojista" else None,
+            (email, nome, hash_senha(senha), role, loja_id if role != "admin" else None,
              1 if d.get("ver_banco") else 0, 1 if d.get("pode_publicar") else 0, agora()))
-    if role == "lojista":
+    if role != "admin":
         _salva_areas(uid, d.get("area_ids"))
-    mailer.enviar_boas_vindas_equipe(email, nome, senha, "Administrador" if role == "admin" else "Lojista")
+    mailer.enviar_boas_vindas_equipe(email, nome, senha, PERFIL_NOME[role])
     auditar("usuario_criado", f"user:{uid}", f"{role} {email}")
     out = _usuario_equipe(q("SELECT * FROM users WHERE id = ?", (uid,), one=True))
     out["senha_provisoria"] = senha
@@ -188,7 +197,7 @@ def criar_usuario():
 @bp.put("/usuarios/<int:uid>")
 @requer("admin")
 def editar_usuario(uid):
-    u = q("SELECT * FROM users WHERE id = ? AND role IN ('admin','lojista')", (uid,), one=True)
+    u = q("SELECT * FROM users WHERE id = ? AND role IN ('admin','lojista','interno')", (uid,), one=True)
     if not u:
         return erro("Usuário não encontrado.", 404)
     d = request.get_json(silent=True) or {}
@@ -196,16 +205,16 @@ def editar_usuario(uid):
         return erro("Você não pode desativar ou rebaixar o próprio usuário.")
     nome = (d.get("nome") or u["nome"]).strip()
     role = d.get("role", u["role"])
-    if role not in ("admin", "lojista"):
+    if role not in ("admin", "lojista", "interno"):
         return erro("Perfil inválido.")
     loja_id = (int(d["loja_id"]) if d.get("loja_id") else None) if "loja_id" in d else u["loja_id"]
-    if role == "lojista" and not loja_id:
-        return erro("Selecione a loja do lojista.")
+    if role in ("lojista", "interno") and not loja_id:
+        return erro("Selecione a loja ou o setor do usuário.")
     ativo = (1 if d["ativo"] else 0) if "ativo" in d else u["ativo"]
     tv = u["token_version"] + (1 if not ativo or role != u["role"] else 0)
     x("""UPDATE users SET nome = ?, role = ?, loja_id = ?, ativo = ?, ver_banco = ?, pode_publicar = ?, token_version = ?
          WHERE id = ?""",
-      (nome, role, loja_id if role == "lojista" else None, ativo,
+      (nome, role, loja_id if role != "admin" else None, ativo,
        (1 if d["ver_banco"] else 0) if "ver_banco" in d else u["ver_banco"],
        (1 if d["pode_publicar"] else 0) if "pode_publicar" in d else u["pode_publicar"], tv, uid))
     if "area_ids" in d:
@@ -217,13 +226,13 @@ def editar_usuario(uid):
 @bp.post("/usuarios/<int:uid>/nova-senha")
 @requer("admin")
 def nova_senha(uid):
-    u = q("SELECT * FROM users WHERE id = ? AND role IN ('admin','lojista')", (uid,), one=True)
+    u = q("SELECT * FROM users WHERE id = ? AND role IN ('admin','lojista','interno')", (uid,), one=True)
     if not u:
         return erro("Usuário não encontrado.", 404)
     senha = _senha_provisoria()
     x("UPDATE users SET senha_hash = ?, trocar_senha = 1, token_version = token_version + 1, falhas_login = 0, "
       "bloqueado_ate = NULL WHERE id = ?", (hash_senha(senha), uid))
-    mailer.enviar_boas_vindas_equipe(u["email"], u["nome"], senha, "Administrador" if u["role"] == "admin" else "Lojista")
+    mailer.enviar_boas_vindas_equipe(u["email"], u["nome"], senha, PERFIL_NOME[u["role"]])
     auditar("senha_resetada", f"user:{uid}", u["email"])
     return jsonify({"senha_provisoria": senha})
 
@@ -233,7 +242,7 @@ def nova_senha(uid):
 def excluir_usuario(uid):
     if uid == g.user["id"]:
         return erro("Você não pode excluir o próprio usuário.")
-    x("DELETE FROM users WHERE id = ? AND role IN ('admin','lojista')", (uid,))
+    x("DELETE FROM users WHERE id = ? AND role IN ('admin','lojista','interno')", (uid,))
     auditar("usuario_excluido", f"user:{uid}")
     return jsonify({"ok": True})
 

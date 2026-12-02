@@ -9,11 +9,14 @@ Visual conforme o Manual de Identidade Visual (Estúdio Mola): logotipo vetorial
 |---|---|
 | **Candidato** | Cria conta (e-mail confirmado por código), monta o perfil, envia o currículo em PDF, se candidata às vagas, acompanha a situação, recebe sugestões de vagas, baixa ou exclui os próprios dados (LGPD). |
 | **Lojista** | Cadastrado pelo admin e vinculado a uma loja. Vê as candidaturas das vagas da loja já ranqueadas pela triagem, muda a situação (o candidato é avisado por e-mail) e, se liberado, consulta o banco de talentos — limitado às áreas que o admin permitir. Pode publicar vagas, se tiver permissão. |
-| **Admin** | Acesso total: visão geral, vagas de todas as lojas, todos os candidatos, lojas, usuários e permissões, áreas e auditoria. |
+| **Setor interno** | Comercial, Marketing, Administrativo, Estacionamento (e outros que o admin criar). Consulta o banco de talentos, **importa PDFs** recebidos por e-mail e acompanha as vagas do setor. |
+| **Admin** | Acesso total: visão geral, vagas de todas as lojas e setores, todos os candidatos, importação de PDFs, lojas/setores, usuários e permissões, áreas e auditoria. |
 
-**Segurança:** senha (hash scrypt) + **MFA por e-mail** (código de 6 dígitos, 10 min, 5 tentativas) em todo login, para todos os perfis · bloqueio após 5 senhas erradas · sessão em cookie httpOnly/Secure/SameSite · proteção CSRF · senha provisória com troca obrigatória para a equipe · “sair de todos os dispositivos” · auditoria de cada acesso a perfil/currículo · PDFs fora da pasta pública, servidos só para quem tem permissão.
+**Segurança:** senha (hash scrypt) · **MFA por e-mail só para candidatos** (código de 6 dígitos, 10 min, 5 tentativas); a equipe entra com e-mail e senha · bloqueio após 5 senhas erradas · sessão em cookie httpOnly/Secure/SameSite · proteção CSRF · senha provisória com troca obrigatória para a equipe · “sair de todos os dispositivos” · auditoria de cada acesso a perfil/currículo · PDFs fora da pasta pública, servidos só para quem tem permissão.
 
-**Triagem automática (0–100):** área de interesse 30 · palavras-chave da vaga (ocultas ao candidato) 30 · escolaridade mínima 15 · turno 10 · mora em Carpina/cidade próxima 10 · disponibilidade imediata 5.
+**Triagem inteligente de PDFs:** todo currículo enviado (pelo candidato ou importado em lote pela equipe) tem o texto extraído e analisado automaticamente: nome, e-mail, telefone, cidade, escolaridade, áreas de atuação, habilidades, CNH e anos de experiência. Campos vazios do perfil são preenchidos, a busca livre procura dentro do PDF e a triagem usa o conteúdo do currículo. PDFs escaneados (só imagem) são sinalizados para revisão manual. Perfis importados ficam no banco sem login; se a pessoa se cadastrar com o mesmo e-mail, assume o perfil.
+
+**Triagem automática (0–100):** área de interesse 30 (22 se só detectada no PDF) · palavras-chave da vaga, buscadas no perfil e no PDF (ocultas ao candidato) 30 · escolaridade mínima 15 · turno 10 · mora em Carpina/cidade próxima 10 · disponibilidade imediata 5.
 
 ## Tecnologia
 
@@ -28,9 +31,9 @@ Visual conforme o Manual de Identidade Visual (Estúdio Mola): logotipo vetorial
 2. No Coolify: **+ New → Public/Private Repository → `julicorlando/talentos`**, build pack **Docker Compose** (usa o `docker-compose.yml`) — ou **Dockerfile**, com volume em `/data` e porta 8000.
 3. Domínio do serviço: `https://talentos.shoppingcarpina.com.br` (o Coolify emite o SSL).
 4. Variáveis de ambiente (veja `.env.example`): `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SMTP_*`, `MAIL_FROM`.
-5. Deploy. Entre em `/entrar` com o admin — o código chegará por e-mail.
+5. Deploy. Entre em `/entrar` com o e-mail e a senha do admin.
 
-> Sem SMTP configurado ninguém consegue entrar (o MFA depende do e-mail). Para teste, `MAIL_LOG_ONLY=1` faz os códigos aparecerem nos logs do Coolify — **não use em produção**. Configure SPF/DKIM do domínio remetente para os e-mails não caírem no spam.
+> Sem SMTP configurado os candidatos não conseguem entrar (o código chega por e-mail). Para teste, `MAIL_LOG_ONLY=1` faz os códigos aparecerem nos logs do Coolify — **não use em produção**. Configure SPF/DKIM do domínio remetente para os e-mails não caírem no spam.
 
 ## Desenvolvimento local
 

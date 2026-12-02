@@ -5,6 +5,7 @@ import { api, dataBR } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Link, useRota } from '../../lib/router'
 import { VagaCard } from '../public/Home'
+import { AnaliseCV } from '../recrutamento/Recrutamento'
 
 export default function AreaCandidato() {
   const { usuario } = useAuth()
@@ -45,7 +46,7 @@ function Perfil() {
   const enviarCv = async (file) => {
     if (!file) return
     setEnviandoCv(true)
-    try { const r = await api.upload('/candidato/cv', file); setDados(r); toast('Currículo enviado!') }
+    try { const r = await api.upload('/candidato/cv', file); setDados(r); toast('Currículo enviado e analisado! Campos vazios do perfil foram preenchidos.') }
     catch (e) { toast(e.message, 'erro') } finally { setEnviandoCv(false) }
   }
 
@@ -73,6 +74,8 @@ function Perfil() {
             <input type="file" accept="application/pdf" hidden onChange={(e) => enviarCv(e.target.files[0])} />
           </label>
         </div>
+        {dados.cv_analise && <div style={{ marginTop: 16 }}><AnaliseCV analise={dados.cv_analise} titulo="O que identificamos no seu currículo" />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>Usamos essa leitura automática na triagem das vagas. Revise e complete os campos abaixo.</p></div>}
       </div>
 
       <div className="cartao">

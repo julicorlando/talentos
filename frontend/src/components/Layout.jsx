@@ -53,8 +53,8 @@ export function Painel({ itens, perfilNome, perfilTipo, children }) {
     <div className="painel">
       <aside className="lateral">
         <div className="perfil"><small>{perfilTipo}</small><b>{perfilNome}</b></div>
-        {itens.map((i) => <Link key={i.to} to={i.to}>{i.icone}{i.label}</Link>)}
-        <div className="rodape-lat">Acesso protegido com verificação em duas etapas por e-mail.</div>
+        {itens.map((i) => <Link key={i.to} to={i.to} exato={itens.some((o) => o.to !== i.to && o.to.startsWith(i.to + '/'))}>{i.icone}{i.label}</Link>)}
+        <div className="rodape-lat">Todo acesso a perfis e currículos fica registrado (LGPD).</div>
       </aside>
       <main className="conteudo">{children}</main>
     </div>
@@ -76,4 +76,5 @@ export const ICONES = {
   escudo: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
   conta: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.8H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   estrela: 'M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z',
+  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
 }

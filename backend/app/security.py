@@ -214,6 +214,7 @@ def usuario_publico(u):
     out["pode_publicar"] = bool(out["pode_publicar"])
     out["trocar_senha"] = bool(out["trocar_senha"])
     if u.get("loja_id"):
-        loja = q("SELECT nome FROM lojas WHERE id = ?", (u["loja_id"],), one=True)
+        loja = q("SELECT nome, tipo FROM lojas WHERE id = ?", (u["loja_id"],), one=True)
         out["loja_nome"] = loja["nome"] if loja else None
+        out["loja_tipo"] = loja["tipo"] if loja else None
     return out

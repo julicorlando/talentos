@@ -95,7 +95,7 @@ def enviar_boas_vindas_equipe(para, nome, senha_temp, perfil):
     corpo = f"""<p>Olá, {nome}!</p><p>Você recebeu acesso de <b>{perfil}</b> ao Banco de Talentos do Shopping Carpina.</p>
 <p><b>Endereço:</b> <a href="{url}/entrar" style="color:{TEAL}">{url}/entrar</a><br>
 <b>E-mail:</b> {para}<br><b>Senha provisória:</b> <code style="font-size:15px">{senha_temp}</code></p>
-<p>No primeiro acesso você receberá um código de verificação por e-mail e deverá definir uma nova senha.</p>"""
+<p>No primeiro acesso você deverá definir uma nova senha pessoal.</p>"""
     texto = f"Acesso ao Banco de Talentos: {url}/entrar\nE-mail: {para}\nSenha provisória: {senha_temp}"
     enviar(para, "Seu acesso ao Banco de Talentos Shopping Carpina", "Acesso liberado", corpo, texto)
 
