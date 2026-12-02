@@ -9,10 +9,13 @@ RUN npm run build
 # ---------- 2) backend (Flask + Gunicorn) servindo API e o build
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    DATA_DIR=/data STATIC_DIR=/app/static PORT=8000
+    DATA_DIR=/data STATIC_DIR=/app/static PORT=8000 HOME=/tmp
 WORKDIR /app
 # Ghostscript: compactação dos PDFs (reduz currículos escaneados/com fotos)
-RUN apt-get update && apt-get install -y --no-install-recommends ghostscript && rm -rf /var/lib/apt/lists/*
+# LibreOffice Writer (sem interface): converte currículos em Word (.docx/.doc/.odt/.rtf) para PDF
+RUN apt-get update && apt-get install -y --no-install-recommends ghostscript \
+      libreoffice-writer-nogui fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea \
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc/*
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./

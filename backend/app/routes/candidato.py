@@ -4,6 +4,7 @@ import secrets
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
+from ..converter import ErroConversao, nome_pdf, para_pdf
 from ..db import agora, q, x
 from ..security import auditar, confere_senha, erro, fecha_sessao, requer
 from ..analise_cv import extrair_texto
@@ -73,19 +74,21 @@ def recalcula_scores(uid):
 def enviar_cv():
     f = request.files.get("arquivo")
     if not f or not f.filename:
-        return erro("Selecione um arquivo PDF.")
+        return erro("Selecione o arquivo do currículo (PDF ou Word).")
     dados = f.read(current_app.config["MAX_CV_MB"] * 1024 * 1024 + 1)
     if len(dados) > current_app.config["MAX_CV_MB"] * 1024 * 1024:
         return erro(f"O arquivo deve ter no máximo {current_app.config['MAX_CV_MB']} MB.")
-    if not dados.startswith(b"%PDF-"):
-        return erro("Envie o currículo em formato PDF.")
+    try:
+        dados, _formato = para_pdf(dados, f.filename)  # Word (.docx/.doc/.odt/.rtf) vira PDF aqui
+    except ErroConversao as e:
+        return erro(str(e))
     uid = g.user["id"]
     antigo = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
     nome = f"{uid}_{secrets.token_hex(12)}.pdf"
     compactado, _info = compactar_pdf(dados)
     with open(caminho_cv(nome), "wb") as out:
         out.write(compactado)
-    original = os.path.basename(f.filename)[:120]
+    original = nome_pdf(f.filename)
     texto = extrair_texto(dados)
     analise = analisar_cv(texto, original)
     x("""UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, cv_texto = ?, cv_analise = ?,

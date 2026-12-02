@@ -8,7 +8,7 @@ export default function Privacidade() {
         <h3>1. Quem trata seus dados</h3>
         <p>O Shopping Carpina é o controlador dos dados cadastrados neste Banco de Talentos. As lojas do shopping acessam os perfis exclusivamente para fins de recrutamento e seleção.</p>
         <h3>2. Quais dados coletamos</h3>
-        <p>Nome, e-mail, telefone, cidade e bairro, escolaridade, experiências, habilidades, áreas de interesse, disponibilidade de horário, pretensão salarial (opcional), indicação de pessoa com deficiência (opcional, usada apenas para vagas afirmativas) e o currículo em PDF que você enviar.</p>
+        <p>Nome, e-mail, telefone, cidade e bairro, escolaridade, experiências, habilidades, áreas de interesse, disponibilidade de horário, pretensão salarial (opcional), indicação de pessoa com deficiência (opcional, usada apenas para vagas afirmativas) e o currículo (PDF ou Word, convertido em PDF) que você enviar.</p>
         <h3>3. Para que usamos</h3>
         <p>Para divulgar vagas, receber candidaturas, fazer a triagem automática de compatibilidade entre perfis e vagas, avisar você por e-mail sobre novas vagas compatíveis e permitir que as lojas entrem em contato com você. Não vendemos seus dados. O texto do currículo pode ser analisado automaticamente por um serviço de inteligência artificial contratado pelo shopping, exclusivamente para organizar as informações do seu perfil.</p>
         <h3>4. Quem pode ver seu perfil</h3>

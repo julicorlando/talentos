@@ -3,3 +3,4 @@ Pillow==11.*
 PyJWT==2.*
 gunicorn==23.*
 pypdf==6.*
+reportlab==4.*

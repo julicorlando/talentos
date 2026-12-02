@@ -66,17 +66,17 @@ function Perfil() {
       </div>
 
       <div className="cartao">
-        <div className="cartao-titulo"><span className="marca" /><h2>Currículo em PDF</h2></div>
+        <div className="cartao-titulo"><span className="marca" /><h2>Currículo</h2></div>
         <div className="upload">
           <svg className="icone" viewBox="0 0 46 54"><path d="M2 2h30l12 12v38H2z" fill="#fff" stroke="#007879" strokeWidth="2.5" /><path d="M32 2v12h12" fill="none" stroke="#007879" strokeWidth="2.5" /><rect x="8" y="30" width="24" height="10" fill="#E74011" /><text x="11" y="38" fontSize="8" fill="#fff" fontWeight="700">PDF</text></svg>
           <div style={{ flex: 1, minWidth: 200 }}>
             {dados.tem_cv
               ? <><b>{dados.cv_nome_original}</b><div className="small muted">Enviado em {dataBR(dados.cv_enviado_em)} · <a href="/api/candidato/cv" target="_blank" rel="noreferrer">visualizar</a></div></>
-              : <><b>Nenhum currículo enviado</b><div className="small muted">PDF de até 5 MB.</div></>}
+              : <><b>Nenhum currículo enviado</b><div className="small muted">PDF ou Word (.docx, .doc) de até 5 MB. Arquivos Word são convertidos em PDF automaticamente.</div></>}
           </div>
           <label className="btn sec">
-            {enviandoCv ? 'Enviando…' : dados.tem_cv ? 'Substituir PDF' : 'Enviar PDF'}
-            <input type="file" accept="application/pdf" hidden onChange={(e) => enviarCv(e.target.files[0])} />
+            {enviandoCv ? 'Enviando…' : dados.tem_cv ? 'Substituir currículo' : 'Enviar currículo'}
+            <input type="file" accept=".pdf,.docx,.doc,.odt,.rtf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" hidden onChange={(e) => enviarCv(e.target.files[0])} />
           </label>
         </div>
         {dados.cv_analise && <div style={{ marginTop: 16 }}><AnaliseCV analise={dados.cv_analise} titulo="O que identificamos no seu currículo" />

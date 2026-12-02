@@ -638,3 +638,95 @@ def test_tarefa_interrompida_nao_bloqueia(app):
     r = adm.post("/api/admin/armazenamento/compactar", headers=H)
     assert r.status_code == 200 and not r.json.get("ja_em_andamento")
     _espera_tarefa(adm, r.json["tarefa"])
+
+
+def _docx(linhas, tabela=None):
+    docx = pytest.importorskip("docx")
+    import io
+    d = docx.Document()
+    d.add_heading(linhas[0], 0)
+    for ln in linhas[1:]:
+        if ln.startswith("- "):
+            d.add_paragraph(ln[2:], style="List Bullet")
+        elif ln.isupper():
+            d.add_heading(ln.title(), 1)
+        else:
+            d.add_paragraph(ln)
+    if tabela:
+        t = d.add_table(rows=len(tabela), cols=len(tabela[0]))
+        for i, r in enumerate(tabela):
+            for j, c in enumerate(r):
+                t.cell(i, j).text = c
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+CV_WORD = ["Fernanda Albuquerque Ramos", "Carpina - PE | fernanda.ramos@ex.com | (81) 97777-2222", "FORMAÇÃO",
+           "Ensino médio completo", "EXPERIÊNCIA", "Operadora de caixa — Supermercado Bom Preço (2019 - 2024)",
+           "- Fechamento de caixa, sangria e PDV", "- Atendimento ao cliente", "HABILIDADES", "Excel, atendimento, vendas"]
+
+
+@pytest.mark.parametrize("sem_libreoffice", [False, True])
+def test_converter_word_para_pdf(monkeypatch, sem_libreoffice):
+    from app import converter
+    from app.analise_cv import analisar, extrair_texto
+    if sem_libreoffice:
+        monkeypatch.setattr(converter, "libreoffice", lambda: None)
+    elif not converter.libreoffice():
+        pytest.skip("LibreOffice não instalado")
+    dados = _docx(CV_WORD, tabela=[["Curso", "Ano"], ["Informática básica", "2018"]])
+    assert converter.detectar(dados) == "docx"
+    pdf, formato = converter.para_pdf(dados, "Curriculo Fernanda.docx")
+    assert formato == "docx" and pdf.startswith(b"%PDF-")
+    texto = extrair_texto(pdf)
+    assert "Fernanda Albuquerque Ramos" in texto and "Informática básica" in texto and "sangria" in texto
+    a = analisar(texto)
+    assert a["email"] == "fernanda.ramos@ex.com" and a["nome"] == "Fernanda Albuquerque Ramos", a["nome"]
+    assert a["escolaridade"] == "medio" and "Caixa / Operador(a)" in a["areas"]
+    assert converter.nome_pdf("Curriculo Fernanda.docx") == "Curriculo Fernanda.pdf"
+    # arquivo que não é currículo nem Word
+    with pytest.raises(converter.ErroConversao):
+        converter.para_pdf(b"GIF89a....", "foto.docx")
+    # .doc antigo só com LibreOffice
+    if sem_libreoffice:
+        with pytest.raises(converter.ErroConversao):
+            converter.para_pdf(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600, "antigo.doc")
+
+
+def test_word_no_candidato_e_na_importacao(app, monkeypatch):
+    import io, zipfile
+    from app import converter
+    monkeypatch.setattr(converter, "libreoffice", lambda: None)  # caminho rápido (Python puro)
+    # candidato envia .docx
+    c = _candidato(app, "fernanda.ramos@ex.com", "Fernanda Albuquerque Ramos", [])
+    r = c.post("/api/candidato/cv", headers=H, content_type="multipart/form-data",
+               data={"arquivo": (io.BytesIO(_docx(CV_WORD)), "Meu currículo.docx")})
+    assert r.status_code == 200, r.json
+    assert r.json["tem_cv"] and r.json["cv_nome_original"] == "Meu currículo.pdf"
+    baixado = c.get("/api/candidato/cv")
+    assert baixado.status_code == 200 and baixado.data.startswith(b"%PDF-")
+    # arquivo inválido
+    r = c.post("/api/candidato/cv", headers=H, content_type="multipart/form-data",
+               data={"arquivo": (io.BytesIO(b"texto qualquer"), "cv.txt")})
+    assert r.status_code == 400 and "Word" in r.json["erro"]
+
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    outro = ["Ricardo Menezes Farias", "Paudalho | ricardo.farias@ex.com | (81) 96666-3333",
+             "Ensino médio completo", "Experiência como estoquista e repositor 2018 - 2023, recebimento de mercadorias"]
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(_docx(outro)), "ricardo.docx")})
+    assert r.status_code == 200, r.json
+    assert r.json["status"] == "criado" and r.json["convertido_de"] == "docx" and r.json["nome"] == "Ricardo Menezes Farias"
+    assert adm.get(f"/api/recrutamento/candidatos/{r.json['candidato_id']}/cv").data.startswith(b"%PDF-")
+    # ZIP misturando PDF e Word
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("lote/joao.docx", _docx(["Joao Pedro Cavalcanti", "joao.cavalcanti@ex.com", "Vendedor de loja 2021 - 2024"]))
+        z.writestr("lote/jose.pdf", pdf_cv(CV))
+        z.writestr("lote/notas.txt", b"x")
+    r = adm.post("/api/recrutamento/importar-zip", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(buf.getvalue()), "lote.zip")})
+    assert r.json["resumo"]["criado"] == 2 and r.json["resumo"]["ignorado"] == 1, r.json
+    assert {i.get("convertido_de") for i in r.json["itens"] if i["status"] == "criado"} == {"docx", None}

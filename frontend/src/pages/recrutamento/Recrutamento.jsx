@@ -469,8 +469,8 @@ export function ImportarPDFs() {
   const processar = async (files) => {
     const lista = [...files]
     const zips = lista.filter((f) => f.name.toLowerCase().endsWith('.zip'))
-    const pdfs = lista.filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
-    if (!pdfs.length && !zips.length) return toast('Envie arquivos PDF ou ZIP.', 'erro')
+    const pdfs = lista.filter((f) => /\.(pdf|docx|doc|odt|rtf)$/i.test(f.name) || f.type === 'application/pdf')
+    if (!pdfs.length && !zips.length) return toast('Envie arquivos PDF, Word (.docx/.doc) ou ZIP.', 'erro')
     setOcupado(true)
     if (zips.length) await processarZip(zips)
     const base = Date.now()
@@ -487,10 +487,10 @@ export function ImportarPDFs() {
 
   return (
     <>
-      <div className="cabecalho"><h1>Importar currículos (PDF)</h1><span className="spacer" />
+      <div className="cabecalho"><h1>Importar currículos (PDF ou Word)</h1><span className="spacer" />
         {usuario.role === 'admin' && <button className="btn ghost sm" onClick={() => setRevisar(true)}>Revisar currículos do banco</button>}</div>
       {revisar && <RevisarCurriculos onFechar={() => setRevisar(false)} />}
-      <p className="muted" style={{ maxWidth: 760 }}>Arraste os PDFs que chegam pelo e-mail — soltos ou compactados em um arquivo <b>.zip</b> (pode ter pastas dentro). O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
+      <p className="muted" style={{ maxWidth: 760 }}>Arraste os currículos que chegam pelo e-mail — <b>PDF</b> ou <b>Word (.docx, .doc)</b>, soltos ou compactados em um arquivo <b>.zip</b> (pode ter pastas dentro). Arquivos Word são <b>convertidos em PDF automaticamente</b>. O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
       <div className="cartao" style={{ marginBottom: 18 }}>
         <div className="grid-2" style={{ marginBottom: 16 }}>
           <Campo label="Área (opcional)" ajuda="Adicionada a todos os PDFs deste envio, além das detectadas."><select className="input" value={area} onChange={(e) => setArea(e.target.value)}>
@@ -502,9 +502,9 @@ export function ImportarPDFs() {
           onDragOver={(e) => { e.preventDefault(); setArrastando(true) }} onDragLeave={() => setArrastando(false)}
           onDrop={(e) => { e.preventDefault(); setArrastando(false); processar(e.dataTransfer.files) }}>
           <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#007879" strokeWidth="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
-          <b>{ocupado ? 'Analisando os arquivos… (um .zip grande pode levar alguns minutos)' : 'Arraste PDFs ou um .zip aqui, ou clique para selecionar'}</b>
-          <span className="small muted">Vários arquivos de uma vez · PDF até 5 MB · ZIP até 100 MB / 300 currículos</span>
-          <input type="file" accept="application/pdf,.pdf,application/zip,.zip" multiple hidden onChange={(e) => { processar(e.target.files); e.target.value = '' }} />
+          <b>{ocupado ? 'Analisando os arquivos… (um .zip grande pode levar alguns minutos)' : 'Arraste PDFs, arquivos Word ou um .zip aqui, ou clique para selecionar'}</b>
+          <span className="small muted">Vários arquivos de uma vez · PDF ou Word até 5 MB · ZIP até 100 MB / 300 currículos</span>
+          <input type="file" accept=".pdf,.docx,.doc,.odt,.rtf,application/pdf,application/zip,.zip" multiple hidden onChange={(e) => { processar(e.target.files); e.target.value = '' }} />
         </label>
       </div>
       {itens.length > 0 && (
@@ -513,7 +513,7 @@ export function ImportarPDFs() {
             <thead><tr><th>Arquivo</th><th>Resultado</th><th>Nome identificado</th><th>Contato</th><th>Áreas</th><th>Escolaridade</th>{vaga && <th>Aderência</th>}</tr></thead>
             <tbody>{itens.map((x) => (
               <tr key={x.id} className={x.candidato_id ? 'clicavel' : ''} onClick={() => x.candidato_id && setAberto(x.candidato_id)}>
-                <td className="small">{x.arquivo}</td>
+                <td className="small">{x.arquivo}{x.convertido_de && <div><span className="tag">Word → PDF</span></div>}</td>
                 <td><span className={'tag ' + (STATUS_IMPORT[x.status]?.[1] || '')}>{STATUS_IMPORT[x.status]?.[0] || x.status}</span>
                   {x.erro && <div className="small" style={{ color: 'var(--erro)' }}>{x.erro}</div>}
                   {x.analise && !x.analise.tem_texto && <div className="small" style={{ color: 'var(--ocre)' }}>PDF escaneado: revisar</div>}</td>

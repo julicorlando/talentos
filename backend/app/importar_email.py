@@ -17,6 +17,7 @@ from email.header import decode_header, make_header
 
 from flask import current_app
 
+from .converter import EXTENSOES_WORD
 from . import tarefas
 from .db import q
 
@@ -95,10 +96,8 @@ def executar(tid, params, senha):
                     nome = _nome_anexo(part)
                     tipo = (part.get_content_type() or "").lower()
                     ext = nome.lower().rsplit(".", 1)[-1] if "." in nome else ""
-                    if ext in ("doc", "docx", "odt") or "word" in tipo:
-                        res["word"] += 1
-                        continue
-                    if ext not in ("pdf", "zip") and tipo not in ("application/pdf", "application/zip", "application/x-zip-compressed"):
+                    eh_word = ext in EXTENSOES_WORD or "word" in tipo or "opendocument.text" in tipo or tipo == "application/rtf"
+                    if not eh_word and ext not in ("pdf", "zip") and tipo not in ("application/pdf", "application/zip", "application/x-zip-compressed"):
                         continue
                     conteudo = part.get_payload(decode=True) or b""
                     res["anexos"] += 1
@@ -115,7 +114,9 @@ def executar(tid, params, senha):
                         else:
                             if len(conteudo) > limite_cv:
                                 raise ErroImportacao(f"Maior que {cfg['MAX_CV_MB']} MB")
-                            if not nome.lower().endswith(".pdf"):
+                            if eh_word:
+                                res["word"] += 1  # convertidos de Word para PDF
+                            elif not nome.lower().endswith(".pdf"):
                                 nome += ".pdf"
                             registra(_importar_um(conteudo, nome, params.get("area_id"), params.get("vaga_id")), remetente)
                     except (ErroImportacao, zipfile.BadZipFile) as e:

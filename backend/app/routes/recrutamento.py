@@ -9,6 +9,7 @@ import secrets
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
+from ..converter import EXTENSOES, ErroConversao, extensao, nome_pdf, para_pdf
 from .. import avisos, mailer
 
 from ..analise_cv import extrair_texto
@@ -423,8 +424,8 @@ def importar_zip_aberto(z, area=None, vaga_id=None):
         except (UnicodeEncodeError, UnicodeDecodeError):
             pass
         base = os.path.basename(nome)
-        if not base.lower().endswith(".pdf"):
-            itens.append({"status": "ignorado", "arquivo": base, "erro": "Não é PDF"})
+        if extensao(base) not in EXTENSOES:
+            itens.append({"status": "ignorado", "arquivo": base, "erro": "Não é PDF nem Word"})
             continue
         if info.file_size > limite_cv:  # tamanho descompactado declarado (protege contra zip-bomb)
             itens.append({"status": "erro", "arquivo": base, "erro": f"Maior que {current_app.config['MAX_CV_MB']} MB"})
@@ -446,15 +447,17 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
     limite = current_app.config["MAX_CV_MB"] * 1024 * 1024
     if len(dados) > limite:
         raise ErroImportacao(f"Arquivo maior que {current_app.config['MAX_CV_MB']} MB.")
-    if not dados.startswith(b"%PDF-"):
-        raise ErroImportacao("O arquivo não é um PDF.")
-    hash_original = hashlib.sha256(dados).hexdigest()
+    hash_original = hashlib.sha256(dados).hexdigest()  # do arquivo recebido (evita reimportar o mesmo anexo)
+    try:
+        dados, formato = para_pdf(dados, nome_arquivo)  # Word (.docx/.doc/.odt/.rtf) vira PDF aqui
+    except ErroConversao as e:
+        raise ErroImportacao(str(e)) from e
     texto = extrair_texto(dados)
     analise = analisar_cv(texto, nome_arquivo or "")
     analise_json = json.dumps(analise, ensure_ascii=False)
     nome = analise.get("nome") or _nome_do_arquivo(nome_arquivo) or "Candidato sem nome"
     email = analise.get("email") or ""
-    original = os.path.basename(nome_arquivo or "curriculo.pdf")[:120]
+    original = nome_pdf(nome_arquivo or "curriculo.pdf")
     now = agora()
 
     existente = q("SELECT u.*, c.origem, c.cv_arquivo FROM users u LEFT JOIN candidatos c ON c.user_id = u.id "
@@ -505,7 +508,7 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
         agendar_ia(uid)
     auditar("importou_cv", f"candidato:{uid}", f"{status}: {original}")
     c = carrega_candidato(uid)
-    return {"status": status, "candidato_id": uid, "nome": c["nome"],
+    return {"status": status, "candidato_id": uid, "nome": c["nome"], "convertido_de": None if formato == "pdf" else formato,
             "email": "" if c["email"].endswith("@importado.invalid") else c["email"],
             "telefone": c.get("telefone"), "cidade": c.get("cidade"), "areas": c["areas"],
             "escolaridade_label": c["escolaridade_label"], "analise": analise, "score": score, "arquivo": original}
@@ -517,7 +520,7 @@ def importar_pdf():
     """Recebe 1 PDF (os que chegam por e-mail), analisa e cria/atualiza o perfil no banco de talentos."""
     f = request.files.get("arquivo")
     if not f or not f.filename:
-        return erro("Selecione um PDF.")
+        return erro("Selecione um PDF ou arquivo Word.")
     dados = f.read(current_app.config["MAX_CV_MB"] * 1024 * 1024 + 1)
     try:
         return jsonify(_importar_um(dados, f.filename, request.form.get("area_id", type=int),

@@ -416,7 +416,7 @@ function BuscarEmail() {
   return (
     <>
       <div className="cabecalho"><h1>Buscar currículos em e-mail</h1></div>
-      <p className="muted" style={{ maxWidth: 780 }}>Conecte temporariamente a caixa de e-mail onde os currículos chegam. O sistema lê as mensagens <b>sem alterar nada</b> (elas continuam como lidas/não lidas), pega os anexos <b>PDF</b> e <b>ZIP</b>, faz a análise completa e coloca no banco de talentos. Anexos repetidos são pulados. <b>A senha é usada só nesta busca e não fica salva.</b></p>
+      <p className="muted" style={{ maxWidth: 780 }}>Conecte temporariamente a caixa de e-mail onde os currículos chegam. O sistema lê as mensagens <b>sem alterar nada</b> (elas continuam como lidas/não lidas), pega os anexos <b>PDF</b>, <b>Word</b> (convertidos em PDF) e <b>ZIP</b>, faz a análise completa e coloca no banco de talentos. Anexos repetidos são pulados. <b>A senha é usada só nesta busca e não fica salva.</b></p>
       <div className="cartao">
         <div className="grid-3">
           <Campo label="Servidor IMAP" className="span-2"><input className="input" value={f.host} onChange={set('host')} /></Campo>
@@ -441,12 +441,11 @@ function BuscarEmail() {
         <Progresso valor={t.total ? Math.round((100 * t.progresso) / t.total) : (t.status === 'executando' ? 2 : 100)} />
         <p className="small muted">{t.mensagem}</p>
         <div className="kpis">
-          <div className="kpi"><small>Mensagens lidas</small><b>{r.mensagens || 0}</b><span className="small muted">{r.anexos || 0} anexos PDF/ZIP</span></div>
+          <div className="kpi"><small>Mensagens lidas</small><b>{r.mensagens || 0}</b><span className="small muted">{r.anexos || 0} anexos PDF/Word/ZIP</span></div>
           <div className="kpi"><small>Novos no banco</small><b>{r.criado || 0}</b><span className="small muted">{r.atualizado || 0} atualizados</span></div>
           <div className="kpi"><small>Repetidos pulados</small><b>{r.repetido || 0}</b><span className="small muted">{r.ja_cadastrado || 0} já tinham cadastro</span></div>
-          <div className="kpi"><small>Não importados</small><b>{(r.erro || 0) + (r.word || 0)}</b><span className="small muted">{r.word || 0} em Word (.doc/.docx)</span></div>
+          <div className="kpi"><small>Não importados</small><b>{r.erro || 0}</b><span className="small muted">{r.word || 0} Word convertido(s) em PDF</span></div>
         </div>
-        {r.word > 0 && <Alerta tipo="aviso">{r.word} currículo(s) estavam em Word (.doc/.docx). Salve-os como PDF e use <b>Importar PDFs</b>.</Alerta>}
         {r.itens?.length > 0 && <div className="tabela-wrap" style={{ maxHeight: 420, overflowY: 'auto', marginTop: 12 }}><table className="tabela">
           <thead><tr><th>Anexo</th><th>Remetente</th><th>Resultado</th><th>Nome identificado</th><th>Áreas</th></tr></thead>
           <tbody>{r.itens.map((x, i) => (

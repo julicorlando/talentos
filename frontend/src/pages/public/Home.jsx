@@ -88,7 +88,7 @@ export default function Home() {
           <div className="secao-titulo"><div><span className="eyebrow">Como funciona</span><h2>Três passos até a sua vaga</h2></div></div>
           <div className="passos">
             <div className="passo"><h3>Crie sua conta</h3><p className="muted">Cadastro rápido com e-mail e senha. Seu acesso é protegido por código de verificação enviado ao seu e-mail.</p></div>
-            <div className="passo"><h3>Monte seu perfil</h3><p className="muted">Informe suas áreas de interesse, experiências, turnos disponíveis e anexe seu currículo em PDF.</p></div>
+            <div className="passo"><h3>Monte seu perfil</h3><p className="muted">Informe suas áreas de interesse, experiências, turnos disponíveis e anexe seu currículo em PDF ou Word.</p></div>
             <div className="passo"><h3>Candidate-se</h3><p className="muted">Envie candidaturas para as vagas abertas e acompanhe o andamento. Seu perfil também fica visível para as lojas.</p></div>
           </div>
         </div>
