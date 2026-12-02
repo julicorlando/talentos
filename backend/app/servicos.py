@@ -68,13 +68,14 @@ def formata_vaga(v, publico=False):
         v["loja_nome"] = "Loja do Shopping Carpina (confidencial)"
         v.pop("loja_id", None)
     if publico:
-        for k in ("palavras_chave", "criado_por"):
+        for k in ("palavras_chave", "criado_por", "pessoas_viram", "total_candidaturas"):
             v.pop(k, None)
     return v
 
 
 SQL_VAGA = """SELECT v.*, l.nome AS loja_nome, l.segmento AS loja_segmento, a.nome AS area_nome,
-  (SELECT COUNT(*) FROM candidaturas c WHERE c.vaga_id = v.id) AS total_candidaturas
+  (SELECT COUNT(*) FROM candidaturas c WHERE c.vaga_id = v.id) AS total_candidaturas,
+  (SELECT COUNT(DISTINCT vv.visitante) FROM vaga_visualizacoes vv WHERE vv.vaga_id = v.id) AS pessoas_viram
   FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id LEFT JOIN areas a ON a.id = v.area_id"""
 
 

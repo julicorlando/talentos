@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Compartilhar from '../../components/Compartilhar'
 import { SeloPcD } from '../../components/Pcd'
 import { Alerta, Carregando, useDados, useToast } from '../../components/ui'
 import { api, dataBR } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { Link, navegar } from '../../lib/router'
+import { Link, navegar, useRota } from '../../lib/router'
 
 export default function Vaga({ id }) {
   const { usuario } = useAuth()
@@ -12,6 +12,24 @@ export default function Vaga({ id }) {
   const { dados: v, erro, carregando } = useDados(() => api.get(`/publico/vagas/${id}`), [id])
   const [enviando, setEnviando] = useState(false)
   const [msg, setMsg] = useState(null)
+  const { query } = useRota()
+
+  // Conta a visualização (1 por visitante por dia) e de onde a pessoa veio
+  useEffect(() => {
+    let visitante = ''
+    try {
+      visitante = localStorage.getItem('talentos_visitante') || ''
+      if (!visitante) { visitante = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('talentos_visitante', visitante) }
+    } catch { /* navegador sem armazenamento: o servidor usa outro identificador anônimo */ }
+    let origem = query.get('o') || ''
+    if (!origem && document.referrer) {
+      const r = document.referrer
+      origem = /whatsapp|wa\.me/.test(r) ? 'whatsapp' : /instagram/.test(r) ? 'instagram' : /facebook|fb\./.test(r) ? 'facebook'
+        : /linkedin|lnkd/.test(r) ? 'linkedin' : /t\.me|telegram/.test(r) ? 'telegram' : /google\./.test(r) ? 'google'
+        : r.startsWith(window.location.origin) ? 'site' : 'outro'
+    }
+    api.post(`/publico/vagas/${id}/ver`, { visitante, origem: origem || 'direto' }).catch(() => {})
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (carregando) return <Carregando />
   if (erro) return <div className="container secao"><Alerta>{erro}</Alerta><p style={{ marginTop: 16 }}><Link to="/vagas">← Ver vagas abertas</Link></p></div>

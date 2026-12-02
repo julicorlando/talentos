@@ -187,6 +187,17 @@ CREATE TABLE IF NOT EXISTS avisos_enviados (
 );
 CREATE INDEX IF NOT EXISTS idx_avisos_cand ON avisos_enviados(candidato_id, created_at);
 
+CREATE TABLE IF NOT EXISTS vaga_visualizacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vaga_id INTEGER NOT NULL REFERENCES vagas(id) ON DELETE CASCADE,
+    visitante TEXT NOT NULL,
+    dia TEXT NOT NULL,
+    origem TEXT NOT NULL DEFAULT 'direto',
+    created_at TEXT NOT NULL,
+    UNIQUE (vaga_id, visitante, dia)
+);
+CREATE INDEX IF NOT EXISTS idx_visu_vaga ON vaga_visualizacoes(vaga_id, dia);
+
 CREATE INDEX IF NOT EXISTS idx_indic_para ON indicacoes(para_user_id);
 CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
 CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);

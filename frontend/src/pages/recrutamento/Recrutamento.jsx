@@ -82,12 +82,13 @@ export function VagasGestao({ base }) {
       {carregando && !dados ? <Carregando /> : dados.length === 0 ? <Vazio>Nenhuma vaga cadastrada{usuario.role === 'lojista' && !podeEditar ? '. Solicite à administração a publicação das vagas da sua loja.' : '.'}</Vazio> : (
         <div className="cartao tabela-wrap">
           <table className="tabela">
-            <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja / setor</th>}<th>Área</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
+            <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja / setor</th>}<th>Área</th><th title="Pessoas que abriram a página da vaga">Viram</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
             <tbody>{dados.map((v) => (
               <tr key={v.id} className="clicavel" onClick={() => navegar(`${base}/vagas/${v.id}`)}>
                 <td><div className="row" style={{ gap: 8 }}><b>{v.titulo}</b>{v.pcd && <SeloPcD />}{v.confidencial && <span className="tag navy">confidencial</span>}</div></td>
                 {usuario.role === 'admin' && <td>{v.loja_nome || 'Administração'}</td>}
                 <td>{v.area_nome || '—'}</td>
+                <td>{v.pessoas_viram}</td>
                 <td><b>{v.total_candidaturas}</b></td>
                 <td><Status valor={v.status} label={{ aberta: 'Aberta', pausada: 'Pausada', encerrada: 'Encerrada' }[v.status]} /></td>
                 <td>{dataBR(v.created_at)}</td>
@@ -138,6 +139,7 @@ export function VagaCandidatos({ id, base }) {
         <Link to={`${base}/banco?vaga_id=${vaga.id}`} className="btn sec">Buscar no banco de talentos</Link>
         {podeEditar && <button className="btn" onClick={() => setEditando(true)}>Editar vaga</button>}
       </div>
+      <AlcanceVaga id={id} />
       <div className="row" style={{ marginBottom: 14 }}>
         <div className="chips">
           <button className={'chip ' + (!filtro ? 'on' : '')} onClick={() => setFiltro('')}>Todos ({candidatos.length})</button>
@@ -597,5 +599,40 @@ export function Indicados({ query }) {
             </tr>))}</tbody></table></div>)}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => { setAberto(null); recarregar(); recarregarUsuario() }} />}
     </>
+  )
+}
+
+// ------------------------------------------------------------------ alcance da vaga (quantas pessoas viram)
+const ORIGEM_NOME = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', telegram: 'Telegram',
+  link: 'Link copiado', google: 'Google', email: 'E-mail', site: 'Navegando no site', direto: 'Acesso direto', outro: 'Outros sites' }
+
+export function AlcanceVaga({ id }) {
+  const { dados: d } = useDados(() => api.get(`/recrutamento/vagas/${id}/visualizacoes`), [id])
+  if (!d) return null
+  const maxO = Math.max(1, ...d.por_origem.map((o) => o.pessoas))
+  const dias = []
+  for (let i = 13; i >= 0; i--) {
+    const dt = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10)
+    dias.push({ dia: dt, pessoas: d.por_dia.find((x) => x.dia === dt)?.pessoas || 0 })
+  }
+  const maxD = Math.max(1, ...dias.map((x) => x.pessoas))
+  return (
+    <div className="cartao" style={{ marginBottom: 18 }}>
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Alcance da vaga</h2></div>
+      <div className="alcance">
+        <div className="alcance-num"><b>{d.pessoas}</b><small>pessoas viram</small></div>
+        <div className="alcance-num"><b>{d.candidaturas}</b><small>se candidataram</small></div>
+        <div className="alcance-num"><b>{String(d.conversao).replace('.', ',')}%</b><small>conversão</small></div>
+        <div className="alcance-dias" title="Pessoas por dia (últimos 14 dias)">
+          {dias.map((x) => <i key={x.dia} style={{ height: `${Math.max(4, (x.pessoas / maxD) * 100)}%`, opacity: x.pessoas ? 1 : 0.25 }} title={`${x.dia.split('-').reverse().slice(0, 2).join('/')}: ${x.pessoas}`} />)}
+          <small>últimos 14 dias</small>
+        </div>
+      </div>
+      {d.por_origem.length > 0 ? <div className="barras" style={{ marginTop: 16 }}>{d.por_origem.map((o) => (
+        <div key={o.origem} className="barra-linha"><span>{ORIGEM_NOME[o.origem] || o.origem}</span>
+          <span className="trilho"><i style={{ width: `${(o.pessoas / maxO) * 100}%` }} /></span><b>{o.pessoas}</b></div>))}</div>
+        : <p className="small muted" style={{ margin: '12px 0 0' }}>Ninguém abriu a vaga ainda. Use o botão <b>Compartilhar</b> para divulgar: cada rede é identificada aqui.</p>}
+      <p className="small muted" style={{ margin: '12px 0 0' }}>Cada pessoa conta uma vez por dia. Acessos da equipe logada e de robôs não entram na conta.</p>
+    </div>
   )
 }

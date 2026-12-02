@@ -351,3 +351,11 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .contador { margin-left: auto; background: var(--laranja); color: #fff; border-radius: 999px; font-size: .72rem; min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 6px; }
 .lista-analise { margin: 0; padding-left: 18px; }
 .lista-analise li { margin: 2px 0; }
+
+/* alcance da vaga */
+.alcance { display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap; }
+.alcance-num b { display: block; font-family: var(--f-titulo); font-size: 2rem; line-height: 1; color: var(--marinho); }
+.alcance-num small { color: var(--texto-3); text-transform: uppercase; letter-spacing: .08em; font-size: .72rem; }
+.alcance-dias { flex: 1; min-width: 220px; height: 64px; display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; align-items: end; position: relative; padding-bottom: 16px; }
+.alcance-dias i { display: block; background: var(--g-teal); border-radius: 2px 2px 0 0; min-height: 3px; }
+.alcance-dias small { position: absolute; bottom: 0; right: 0; font-size: .7rem; color: var(--texto-3); }

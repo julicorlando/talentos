@@ -148,6 +148,23 @@ def editar_vaga(vid):
     return jsonify(out)
 
 
+@bp.get("/vagas/<int:vid>/visualizacoes")
+@requer("admin", "lojista", "interno")
+def visualizacoes(vid):
+    if not vaga_no_escopo(vid):
+        return erro("Vaga não encontrada.", 404)
+    pessoas = q("SELECT COUNT(DISTINCT visitante) n FROM vaga_visualizacoes WHERE vaga_id = ?", (vid,), one=True)["n"]
+    visitas = q("SELECT COUNT(*) n FROM vaga_visualizacoes WHERE vaga_id = ?", (vid,), one=True)["n"]
+    candidaturas = q("SELECT COUNT(*) n FROM candidaturas WHERE vaga_id = ?", (vid,), one=True)["n"]
+    por_origem = q("""SELECT origem, COUNT(DISTINCT visitante) AS pessoas FROM vaga_visualizacoes WHERE vaga_id = ?
+                      GROUP BY origem ORDER BY pessoas DESC""", (vid,))
+    por_dia = q("""SELECT dia, COUNT(DISTINCT visitante) AS pessoas FROM vaga_visualizacoes
+                   WHERE vaga_id = ? AND dia >= date('now', '-13 day') GROUP BY dia ORDER BY dia""", (vid,))
+    return jsonify({"pessoas": pessoas, "visitas": visitas, "candidaturas": candidaturas,
+                    "conversao": round(100 * candidaturas / pessoas, 1) if pessoas else 0,
+                    "por_origem": por_origem, "por_dia": por_dia})
+
+
 @bp.get("/vagas/<int:vid>/avisos")
 @requer("admin")
 def previa_avisos(vid):

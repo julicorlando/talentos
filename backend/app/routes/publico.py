@@ -1,7 +1,7 @@
 from flask import Blueprint, jsonify, request
 
 from ..db import agora, q, x
-from ..security import erro, le_token
+from ..security import erro, ip_cliente, le_token, usuario_atual
 from ..servicos import SQL_VAGA, formata_vaga, opcoes
 
 bp = Blueprint("publico", __name__, url_prefix="/api/publico")
@@ -60,3 +60,29 @@ def aviso():
         x("UPDATE candidatos SET receber_avisos = 0 WHERE user_id = ?", (data["uid"],))
         return jsonify({"ok": True, "mensagem": "Pronto. Você não vai mais receber avisos de novas vagas por e-mail."})
     return erro("Ação inválida.")
+
+
+ORIGENS = {"whatsapp", "instagram", "facebook", "linkedin", "telegram", "link", "google", "email", "site", "direto", "outro"}
+ROBOS = ("bot", "crawler", "spider", "preview", "facebookexternalhit", "whatsapp/", "telegrambot", "slurp", "headless")
+
+
+@bp.post("/vagas/<int:vid>/ver")
+def registrar_visualizacao(vid):
+    """Conta quem abriu a vaga: 1 por visitante por dia; ignora equipe logada e robôs. Não guarda dados pessoais."""
+    import hashlib
+    from flask import current_app
+    ua = (request.headers.get("User-Agent") or "").lower()
+    if not ua or any(r in ua for r in ROBOS):
+        return jsonify({"ok": True})
+    u = usuario_atual()
+    if u and u["role"] != "candidato":
+        return jsonify({"ok": True, "equipe": True})
+    if not q("SELECT 1 FROM vagas WHERE id = ?", (vid,), one=True):
+        return erro("Vaga não encontrada.", 404)
+    d = request.get_json(silent=True) or {}
+    base = str(d.get("visitante") or "")[:64] or f"{ip_cliente()}|{ua}"
+    visitante = hashlib.sha256((current_app.config["SECRET_KEY"] + base).encode()).hexdigest()[:24]
+    origem = d.get("origem") if d.get("origem") in ORIGENS else "direto"
+    x("INSERT OR IGNORE INTO vaga_visualizacoes (vaga_id, visitante, dia, origem, created_at) VALUES (?,?,?,?,?)",
+      (vid, visitante, agora()[:10], origem, agora()))
+    return jsonify({"ok": True})

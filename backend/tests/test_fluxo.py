@@ -452,3 +452,23 @@ def test_revisar_curriculos(app):
     assert r["resumo"]["total"] == 2
     assert cand.get("/api/candidato/perfil").json["nome"] == "Pessoa Cadastrada"
     assert cand.get("/api/candidato/perfil").json["areas"] == ["Tecnologia"]
+
+
+
+def test_visualizacoes_vaga(app):
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Vendedor(a)"}).json
+    nav = {"User-Agent": "Mozilla/5.0 Chrome/150", **H}
+    anon = app.test_client()
+    anon.post(f"/api/publico/vagas/{v['id']}/ver", headers=nav, json={"visitante": "a1", "origem": "whatsapp"})
+    anon.post(f"/api/publico/vagas/{v['id']}/ver", headers=nav, json={"visitante": "a1", "origem": "whatsapp"})  # mesmo dia: conta 1
+    anon.post(f"/api/publico/vagas/{v['id']}/ver", headers=nav, json={"visitante": "b2", "origem": "instagram"})
+    anon.post(f"/api/publico/vagas/{v['id']}/ver", headers={"User-Agent": "WhatsApp/2.23", **H}, json={"visitante": "c3"})  # robô
+    adm.post(f"/api/publico/vagas/{v['id']}/ver", headers=nav, json={"visitante": "adm"})  # equipe não conta
+    st = adm.get(f"/api/recrutamento/vagas/{v['id']}/visualizacoes").json
+    assert st["pessoas"] == 2 and st["visitas"] == 2
+    assert {o["origem"]: o["pessoas"] for o in st["por_origem"]} == {"whatsapp": 1, "instagram": 1}
+    lista = adm.get("/api/recrutamento/vagas").json
+    assert next(x for x in lista if x["id"] == v["id"])["pessoas_viram"] == 2
+    assert "pessoas_viram" not in anon.get(f"/api/publico/vagas/{v['id']}").json

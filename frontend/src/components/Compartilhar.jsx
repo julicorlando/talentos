@@ -17,31 +17,33 @@ const Icone = ({ d }) => (
 
 export default function Compartilhar({ vaga, compacto }) {
   const toast = useToast()
-  const url = `${window.location.origin}/vagas/${vaga.id}`
+  const base = `${window.location.origin}/vagas/${vaga.id}`
+  const url = base // texto/cópia
+  const link = (rede) => encodeURIComponent(`${base}?o=${rede}`) // ?o= identifica de onde veio a visita
   const loja = vaga.confidencial || !vaga.loja_nome ? 'Shopping Carpina' : `${vaga.loja_nome} · Shopping Carpina`
   const texto = `Vaga: ${vaga.titulo} — ${loja}. Candidate-se pelo Banco de Talentos:`
-  const u = encodeURIComponent(url), t = encodeURIComponent(texto)
+  const t = encodeURIComponent(texto)
 
   const copiar = async (msg = 'Link da vaga copiado!') => {
-    try { await navigator.clipboard.writeText(`${texto} ${url}`); toast(msg) }
+    try { await navigator.clipboard.writeText(`${texto} ${base}?o=link`); toast(msg) }
     catch { window.prompt('Copie o link da vaga:', url) }
   }
   const instagram = async () => {
     // O Instagram não aceita compartilhamento por link na web: no celular abre o menu de compartilhar
     // (escolha Instagram > Stories/Direct); no computador o link é copiado para colar no post, bio ou direct.
     if (navigator.share) {
-      try { await navigator.share({ title: vaga.titulo, text: texto, url }); return } catch { return }
+      try { await navigator.share({ title: vaga.titulo, text: texto, url: `${base}?o=instagram` }); return } catch { return }
     }
-    await copiar('Link copiado! Cole no Instagram (stories, bio ou direct).')
+    try { await navigator.clipboard.writeText(`${texto} ${base}?o=instagram`); toast('Link copiado! Cole no Instagram (stories, bio ou direct).') } catch { window.prompt('Copie o link da vaga:', `${base}?o=instagram`) }
     window.open('https://www.instagram.com/', '_blank', 'noopener')
   }
 
   const redes = [
-    { id: 'whatsapp', nome: 'WhatsApp', cor: '#25D366', href: `https://wa.me/?text=${t}%20${u}` },
+    { id: 'whatsapp', nome: 'WhatsApp', cor: '#25D366', href: `https://wa.me/?text=${t}%20${link('whatsapp')}` },
     { id: 'instagram', nome: 'Instagram', cor: '#C13584', onClick: instagram },
-    { id: 'telegram', nome: 'Telegram', cor: '#229ED9', href: `https://t.me/share/url?url=${u}&text=${t}` },
-    { id: 'linkedin', nome: 'LinkedIn', cor: '#0A66C2', href: `https://www.linkedin.com/sharing/share-offsite/?url=${u}` },
-    { id: 'facebook', nome: 'Facebook', cor: '#1877F2', href: `https://www.facebook.com/sharer/sharer.php?u=${u}` },
+    { id: 'telegram', nome: 'Telegram', cor: '#229ED9', href: `https://t.me/share/url?url=${link('telegram')}&text=${t}` },
+    { id: 'linkedin', nome: 'LinkedIn', cor: '#0A66C2', href: `https://www.linkedin.com/sharing/share-offsite/?url=${link('linkedin')}` },
+    { id: 'facebook', nome: 'Facebook', cor: '#1877F2', href: `https://www.facebook.com/sharer/sharer.php?u=${link('facebook')}` },
   ]
   return (
     <div className={'compartilhar' + (compacto ? ' compacto' : '')}>
