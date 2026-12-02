@@ -959,3 +959,18 @@ def test_google_vagas_e_rate_limit(monkeypatch, tmp_path):
         assert all(rate_limit("teste:1.2.3.4", 3, 60) for _ in range(3))
         assert not rate_limit("teste:1.2.3.4", 3, 60)
         assert rate_limit("teste:5.6.7.8", 3, 60)
+
+
+def test_completa_decisoes_antigas(tmp_path):
+    import sqlite3
+    d = str(tmp_path)
+    create_app({"DATA_DIR": d, "TESTING": True})
+    con = sqlite3.connect(f"{d}/talentos.db")
+    con.execute("INSERT INTO auditoria (acao, alvo, detalhe, created_at) VALUES ('importou_cv','candidato:99','criado: Certidão Nasc Luiane.pdf','x')")
+    con.execute("INSERT INTO auditoria (acao, alvo, detalhe, created_at) VALUES ('titular_excluiu_dados','candidato:99','pelo link do e-mail','x')")
+    con.commit()
+    con.close()
+    create_app({"DATA_DIR": d, "TESTING": True})
+    con = sqlite3.connect(f"{d}/talentos.db")
+    assert con.execute("SELECT detalhe FROM auditoria WHERE acao = 'titular_excluiu_dados'").fetchone()[0] == \
+        "Perfil importado do arquivo “Certidão Nasc Luiane.pdf”"

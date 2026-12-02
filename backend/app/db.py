@@ -389,6 +389,25 @@ def _migrar(conn):
                 conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
 
 
+def _completar_decisoes_lgpd(conn):
+    """Respostas de titulares gravadas antes de o nome ser registrado: identifica pelo perfil
+    (se ainda existe) ou pelo nome do arquivo importado, guardado na auditoria."""
+    rows = conn.execute("""SELECT id, alvo FROM auditoria WHERE acao IN ('titular_excluiu_dados','titular_manteve_dados')
+                           AND (detalhe = '' OR detalhe = 'pelo link do e-mail')""").fetchall()
+    for r in rows:
+        uid = (r["alvo"] or "").split(":")[-1]
+        u = conn.execute("SELECT nome, email FROM users WHERE id = ?", (uid,)).fetchone() if uid.isdigit() else None
+        if u:
+            from .lgpd import mascara_email
+            det = f"{u['nome']} · {mascara_email(u['email'])}"
+        else:
+            imp = conn.execute("""SELECT detalhe FROM auditoria WHERE alvo = ? AND acao = 'importou_cv'
+                                  ORDER BY id DESC LIMIT 1""", (r["alvo"],)).fetchone()
+            arq = (imp["detalhe"].split(": ", 1)[-1] if imp else "") or "não identificado"
+            det = f"Perfil importado do arquivo “{arq}”"
+        conn.execute("UPDATE auditoria SET detalhe = ? WHERE id = ?", (det, r["id"]))
+
+
 def init_db(app):
     import os
     os.makedirs(app.config["DATA_DIR"], exist_ok=True)
@@ -402,6 +421,7 @@ def init_db(app):
                  "WHERE status = 'executando' AND replace(replace(updated_at, 'T', ' '), 'Z', '') < datetime('now', '-30 seconds')")
     conn.execute("""UPDATE candidaturas SET etapa_alcancada = status
                     WHERE status IN ('em_analise','entrevista','proposta','aprovada') AND etapa_alcancada = 'recebida'""")
+    _completar_decisoes_lgpd(conn)
     # aviso LGPD automático vale para quem for importado a partir de agora (os antigos: botão "Enviar agora")
     conn.execute("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('lgpd_auto_desde', ?)", (agora(),))
     if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:
