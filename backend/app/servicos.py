@@ -94,6 +94,8 @@ def aplica_analise_ao_perfil(uid, analise, sobrescrever=False):
         x(f"UPDATE candidatos SET {', '.join(sets)} WHERE user_id = ?", (*params, uid))
     if analise.get("areas") and (sobrescrever or not q("SELECT 1 FROM candidato_areas WHERE user_id = ?", (uid,), one=True)):
         ids = {a["nome"]: a["id"] for a in q("SELECT id, nome FROM areas WHERE ativo = 1")}
+        if sobrescrever and any(n in ids for n in analise["areas"]):
+            x("DELETE FROM candidato_areas WHERE user_id = ?", (uid,))
         for nome in analise["areas"]:
             if nome in ids:
                 x("INSERT OR IGNORE INTO candidato_areas (user_id, area_id) VALUES (?,?)", (uid, ids[nome]))
@@ -138,3 +140,46 @@ def recalcula_candidaturas(uid):
                   WHERE c.candidato_id = ? AND v.status != 'encerrada'""", (uid,)):
         score, _ = calcula(cand, areas, c)
         x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, c["cid"]))
+
+
+def revisar_candidato(uid):
+    """Revisão detalhada de um currículo já no banco: relê o PDF do zero, refaz a análise completa e,
+    para perfis importados (sem dados digitados pela pessoa), atualiza nome, contato, cidade, escolaridade,
+    áreas e habilidades usados na triagem. Perfis cadastrados pelo próprio candidato só têm a análise renovada.
+    Devolve um resumo do que mudou."""
+    import json
+    from .analise_cv import extrair_texto
+    from .db import agora, x
+    c = q("""SELECT u.nome, u.email, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id
+             WHERE u.id = ? AND u.role = 'candidato'""", (uid,), one=True)
+    if not c or not c["cv_arquivo"]:
+        return {"id": uid, "status": "sem_pdf"}
+    try:
+        with open(caminho_cv(c["cv_arquivo"]), "rb") as fh:
+            texto = extrair_texto(fh.read())
+    except OSError:
+        return {"id": uid, "nome": c["nome"], "status": "arquivo_ausente"}
+    analise = analisar_cv(texto, c["cv_nome_original"] or "")
+    antes = {"nome": c["nome"], "areas": [a for a in formata_candidato(c, areas_do_candidato(uid))["areas"]],
+             "setores": (json.loads(c["cv_analise"] or "{}") or {}).get("setores_sugeridos", []),
+             "escolaridade": c["escolaridade"] or "", "cidade": c["cidade"] or ""}
+    x("UPDATE candidatos SET cv_texto = ?, cv_analise = ? WHERE user_id = ?",
+      (texto, json.dumps(analise, ensure_ascii=False), uid))
+    importado = c["origem"] == "importado"
+    if not analise.get("tem_texto"):
+        recalcula_candidaturas(uid)
+        return {"id": uid, "nome": c["nome"], "status": "sem_texto", "importado": importado}
+    if importado:
+        aplica_analise_ao_perfil(uid, analise, sobrescrever=True)
+        if analise.get("nome") and analise["nome"] != c["nome"]:
+            x("UPDATE users SET nome = ? WHERE id = ?", (analise["nome"][:120], uid))
+        x("UPDATE candidatos SET updated_at = ? WHERE user_id = ?", (agora(), uid))
+    recalcula_candidaturas(uid)
+    agendar_ia(uid)
+    depois_c = q("SELECT u.nome, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id WHERE u.id = ?", (uid,), one=True)
+    depois = {"nome": depois_c["nome"], "areas": formata_candidato(depois_c, areas_do_candidato(uid))["areas"],
+              "setores": analise.get("setores_sugeridos", []), "escolaridade": depois_c["escolaridade"] or "",
+              "cidade": depois_c["cidade"] or ""}
+    mudancas = {k: {"antes": antes[k], "depois": depois[k]} for k in antes if antes[k] != depois[k]}
+    return {"id": uid, "nome": depois["nome"], "status": "atualizado" if mudancas else "sem_mudanca",
+            "importado": importado, "mudancas": mudancas}

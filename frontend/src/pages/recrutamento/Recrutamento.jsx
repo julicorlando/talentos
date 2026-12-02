@@ -184,6 +184,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
   const { dados: c, carregando, erro } = useDados(() => api.get(`/recrutamento/candidatos/${id}`), [id])
   const [excluir, setExcluir] = useState(false)
   const [disponibilizar, setDisponibilizar] = useState(false)
+  const [revisarUm, setRevisarUm] = useState(false)
   const wpp = c?.telefone ? 'https://wa.me/55' + c.telefone.replace(/\D/g, '').replace(/^55/, '') : null
   return (
     <Gaveta titulo={c?.nome || 'Candidato'} subtitulo={c ? `${c.cidade || ''}${c.bairro ? ' · ' + c.bairro : ''}` : ''} onFechar={onFechar}
@@ -224,6 +225,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
           {usuario.role === 'admin' && (
             <div className="row" style={{ borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
               <span className="small muted">Administração:</span>
+              {c.tem_cv && <button className="btn sec sm" onClick={() => setRevisarUm(true)}>Revisar este currículo</button>}
               <button className="btn sec sm" onClick={async () => { await api.put(`/admin/candidatos/${id}`, { ativo: !c.ativo }); toast(c.ativo ? 'Candidato desativado.' : 'Candidato reativado.'); onAlterado?.(); onFechar() }}>{c.ativo ? 'Desativar acesso' : 'Reativar acesso'}</button>
               <button className="btn perigo sm" onClick={() => setExcluir(true)}>Excluir cadastro</button>
             </div>)}
@@ -231,6 +233,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
         </>
       )}
       {disponibilizar && <Disponibilizar candidato={c} onFechar={() => setDisponibilizar(false)} />}
+      {revisarUm && <RevisarCurriculos ids={[id]} onFechar={() => { setRevisarUm(false); onAlterado?.(); onFechar() }} />}
       {excluir && <Confirmar titulo="Excluir cadastro" perigo botao="Excluir" onFechar={() => setExcluir(false)}
         texto={`Excluir definitivamente o cadastro e o currículo de ${c.nome}?`}
         onConfirmar={async () => { await api.del(`/admin/candidatos/${id}`); toast('Cadastro excluído.'); onAlterado?.(); onFechar() }} />}
@@ -246,6 +249,7 @@ export function BancoTalentos({ query }) {
     primeiro_emprego: false, pcd: false, com_cv: false, origem: '', setor: '', meu_setor: false, vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
   const [pagina, setPagina] = useState(1)
   const [aberto, setAberto] = useState(null)
+  const [revisar, setRevisar] = useState(false)
   const fAtrasado = useAtraso(f)
   const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
   const { dados, carregando, erro, recarregar } = useDados(() => api.get('/recrutamento/banco' + qs({ ...fAtrasado, pagina })), [fAtrasado, pagina])
@@ -258,6 +262,7 @@ export function BancoTalentos({ query }) {
   return (
     <>
       <div className="cabecalho"><h1>{admin ? 'Candidatos e banco de talentos' : 'Banco de talentos'}</h1><span className="spacer" />
+        {admin && <button className="btn" onClick={() => setRevisar(true)}>Revisar currículos</button>}
         {podeImportar && <Link to={`${base}/importar`} className="btn sec">Importar PDFs</Link>}
         <a className="btn sec" href={'/api/recrutamento/banco.csv' + qs(f)}>Exportar CSV</a></div>
       <div className="cartao" style={{ marginBottom: 18 }}>
@@ -309,7 +314,65 @@ export function BancoTalentos({ query }) {
         </>
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} onAlterado={recarregar} />}
+      {revisar && <RevisarCurriculos onFechar={() => { setRevisar(false); recarregar() }} onAbrir={(id) => { setRevisar(false); setAberto(id); recarregar() }} />}
     </>
+  )
+}
+
+// ------------------------------------------------------------------ revisão detalhada dos currículos do banco (admin)
+const CAMPOS_MUDANCA = { nome: 'Nome', areas: 'Áreas', setores: 'Setores sugeridos', escolaridade: 'Escolaridade', cidade: 'Cidade' }
+
+export function RevisarCurriculos({ onFechar, onAbrir, ids }) {
+  const { opcoes } = useAuth()
+  const [escopo, setEscopo] = useState('importados')
+  const [res, setRes] = useState(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [erro, setErro] = useState('')
+  const esc = (v) => opcoes?.escolaridades.find((e) => e.valor === v)?.label || v || '—'
+  const fmt = (k, v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '—') : k === 'escolaridade' ? esc(v) : v || '—')
+  const executar = async () => {
+    setOcupado(true); setErro('')
+    try { setRes(await api.post('/recrutamento/revisar', ids ? { ids } : { escopo })) } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  const r = res?.resumo
+  return (
+    <Modal titulo={ids ? 'Revisar currículo' : 'Revisar currículos do banco'} onFechar={onFechar} largura={900}
+      rodape={<><button className="btn sec" onClick={onFechar}>{res ? 'Concluir' : 'Cancelar'}</button>
+        {!res && <button className="btn" onClick={executar} disabled={ocupado}>{ocupado ? 'Revisando… isso pode levar alguns minutos' : 'Iniciar revisão'}</button>}</>}>
+      {!res ? <>
+        <p style={{ margin: 0 }}>O sistema relê cada PDF do início ao fim e refaz a <b>análise completa</b>: nome próprio, contato, cidade, escolaridade, experiências, cursos, idiomas, habilidades, áreas e setores sugeridos. Depois <b>atualiza os dados da triagem e recalcula a aderência</b> de todas as candidaturas.</p>
+        {!ids && <div className="chips">
+          <button type="button" className={'chip ' + (escopo === 'importados' ? 'on' : '')} onClick={() => setEscopo('importados')}>Só os importados de PDF (recomendado)</button>
+          <button type="button" className={'chip ' + (escopo === 'todos' ? 'on' : '')} onClick={() => setEscopo('todos')}>Todos os currículos em PDF</button>
+        </div>}
+        <Alerta tipo="info">Nos perfis <b>importados</b>, os dados da triagem são substituídos pelo resultado da nova análise. Nos perfis <b>cadastrados pelo próprio candidato</b>, o que ele digitou é mantido: só a leitura do PDF é renovada (ela também conta na triagem).</Alerta>
+        <Alerta>{erro}</Alerta>
+      </> : <>
+        <div className="kpis" style={{ marginBottom: 0 }}>
+          <div className="kpi"><small>Revisados</small><b>{r.total}</b></div>
+          <div className="kpi"><small>Atualizados</small><b>{r.atualizado}</b><span className="small muted">{r.sem_mudanca} já estavam corretos</span></div>
+          <div className="kpi"><small>Nomes corrigidos</small><b>{r.nomes_corrigidos}</b><span className="small muted">{r.areas_alteradas} com áreas alteradas</span></div>
+          <div className="kpi"><small>Sem texto (escaneados)</small><b>{r.sem_texto}</b><span className="small muted">revisar manualmente</span></div>
+        </div>
+        {r.ia && <Alerta tipo="ok">A leitura com IA também foi agendada e vai refinar os perfis nos próximos minutos.</Alerta>}
+        {res.itens.length > 0 ? (
+          <div className="tabela-wrap" style={{ maxHeight: 420, overflowY: 'auto' }}>
+            <table className="tabela"><thead><tr><th>Candidato</th><th>O que mudou</th><th /></tr></thead>
+              <tbody>{res.itens.map((i) => (
+                <tr key={i.id}>
+                  <td><b>{i.nome || `#${i.id}`}</b>{!i.importado && i.status === 'atualizado' && <div className="small muted">cadastrado pelo candidato</div>}</td>
+                  <td className="small">
+                    {i.status === 'sem_texto' && <span className="tag amarelo">PDF sem texto — revisar manualmente</span>}
+                    {i.status === 'erro' && <span className="tag laranja">Erro ao ler o arquivo</span>}
+                    {i.status === 'arquivo_ausente' && <span className="tag laranja">Arquivo não encontrado</span>}
+                    {Object.entries(i.mudancas || {}).map(([k, m]) => (
+                      <div key={k}><b>{CAMPOS_MUDANCA[k]}:</b> <span className="muted" style={{ textDecoration: 'line-through' }}>{fmt(k, m.antes)}</span> → {fmt(k, m.depois)}</div>))}
+                  </td>
+                  <td>{onAbrir && <button className="btn ghost sm" onClick={() => onAbrir(i.id)}>Abrir</button>}</td>
+                </tr>))}</tbody></table>
+          </div>) : <Vazio>Nenhuma alteração: os dados da triagem já estavam de acordo com os currículos.</Vazio>}
+      </>}
+    </Modal>
   )
 }
 
@@ -354,6 +417,7 @@ const STATUS_IMPORT = { ignorado: ['Ignorado', ''], criado: ['Novo no banco', 't
 export function ImportarPDFs() {
   const { opcoes, usuario } = useAuth()
   const toast = useToast()
+  const [revisar, setRevisar] = useState(false)
   const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
   const [area, setArea] = useState('')
   const [vaga, setVaga] = useState('')
@@ -410,7 +474,8 @@ export function ImportarPDFs() {
   return (
     <>
       <div className="cabecalho"><h1>Importar currículos (PDF)</h1><span className="spacer" />
-        {usuario.role === 'admin' && <button className="btn ghost sm" onClick={async () => { const r = await api.post('/recrutamento/reanalisar'); toast(`${r.analisados} PDF(s) reanalisado(s) e triagens recalculadas.`) }}>Reanalisar todos os PDFs</button>}</div>
+        {usuario.role === 'admin' && <button className="btn ghost sm" onClick={() => setRevisar(true)}>Revisar currículos do banco</button>}</div>
+      {revisar && <RevisarCurriculos onFechar={() => setRevisar(false)} />}
       <p className="muted" style={{ maxWidth: 760 }}>Arraste os PDFs que chegam pelo e-mail — soltos ou compactados em um arquivo <b>.zip</b> (pode ter pastas dentro). O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
       <div className="cartao" style={{ marginBottom: 18 }}>
         <div className="grid-2" style={{ marginBottom: 16 }}>

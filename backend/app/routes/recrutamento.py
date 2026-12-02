@@ -13,7 +13,7 @@ from .. import avisos, mailer
 from ..analise_cv import extrair_texto
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
 from ..security import auditar, erro, requer
-from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
+from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, revisar_candidato, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
                         carrega_candidato, formata_candidato, formata_vaga)
 from ..triagem import calcula, norm
 
@@ -528,6 +528,37 @@ def reanalisar_todos():
         x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, cd["id"]))
     auditar("reanalisou_cvs", "banco", f"{n} PDFs")
     return jsonify({"ok": True, "analisados": n})
+
+
+@bp.post("/revisar")
+@requer("admin")
+def revisar_curriculos():
+    """Revisão detalhada dos currículos já no banco (padrão: os importados de PDF)."""
+    d = request.get_json(silent=True) or {}
+    escopo = d.get("escopo", "importados")
+    if d.get("ids"):
+        ids = [int(i) for i in d["ids"] if str(i).isdigit()]
+    else:
+        sql = "SELECT user_id FROM candidatos WHERE cv_arquivo IS NOT NULL"
+        if escopo == "importados":
+            sql += " AND origem = 'importado'"
+        ids = [r["user_id"] for r in q(sql + " ORDER BY user_id")]
+    itens = []
+    for uid in ids:
+        try:
+            itens.append(revisar_candidato(uid))
+        except Exception:  # noqa: BLE001
+            current_app.logger.exception("Falha ao revisar candidato %s", uid)
+            itens.append({"id": uid, "status": "erro"})
+    resumo = {k: sum(1 for i in itens if i["status"] == k)
+              for k in ("atualizado", "sem_mudanca", "sem_texto", "sem_pdf", "arquivo_ausente", "erro")}
+    resumo["total"] = len(itens)
+    resumo["nomes_corrigidos"] = sum(1 for i in itens if "nome" in (i.get("mudancas") or {}))
+    resumo["areas_alteradas"] = sum(1 for i in itens if "areas" in (i.get("mudancas") or {}))
+    resumo["ia"] = bool(current_app.config.get("ANTHROPIC_API_KEY")) and bool(current_app.config.get("ANALISE_IA"))
+    auditar("revisou_cvs", "banco", f"{escopo}: {resumo}")
+    alterados = [i for i in itens if i["status"] in ("atualizado", "sem_texto", "erro", "arquivo_ausente")]
+    return jsonify({"resumo": resumo, "itens": alterados[:300]})
 
 
 # ------------------------------------------------------------------ disponibilizar currículo para usuários da equipe

@@ -142,7 +142,7 @@ def processar(app, uid):
         log.warning("IA indisponível para o candidato %s: %s", uid, e)
         return
     x("UPDATE candidatos SET cv_analise = ? WHERE user_id = ?", (json.dumps(final, ensure_ascii=False), uid))
-    aplica_analise_ao_perfil(uid, final)
+    aplica_analise_ao_perfil(uid, final, sobrescrever=(c["origem"] == "importado"))
     if c["origem"] == "importado" and final.get("nome"):
         x("UPDATE users SET nome = ? WHERE id = ?", (final["nome"][:120], uid))
     recalcula_candidaturas(uid)

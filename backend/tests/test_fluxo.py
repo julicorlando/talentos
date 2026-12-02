@@ -418,3 +418,37 @@ def test_analise_ia_mock(app, monkeypatch):
     assert c["nome"] == "José Carlos da Silva" and c["cv_analise"]["metodo"] == "ia"
     assert c["cv_analise"]["areas"] == ["Caixa / Operador(a)"] and c["cv_analise"]["setores_sugeridos"] == ["Estacionamento"]
     assert adm.get("/api/recrutamento/banco?setor=Estacionamento").json["total"] == 1
+
+
+def test_revisar_curriculos(app):
+    import io
+    from app.db import connect
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf_cv(CV)), "cv.pdf")})
+    uid = r.json["candidato_id"]
+    # simula dados antigos/errados vindos de uma análise anterior
+    tec = next(a["id"] for a in adm.get("/api/publico/opcoes").json["areas"] if a["nome"] == "Tecnologia")
+    con = connect(app.config["DATABASE_PATH"])
+    con.execute("UPDATE users SET nome = 'Curriculo Jose' WHERE id = ?", (uid,))
+    con.execute("UPDATE candidatos SET cidade = '', escolaridade = '' WHERE user_id = ?", (uid,))
+    con.execute("DELETE FROM candidato_areas WHERE user_id = ?", (uid,))
+    con.execute("INSERT INTO candidato_areas VALUES (?, ?)", (uid, tec))
+    con.commit(); con.close()
+    cand = _candidato(app, "proprio@ex.com", "Pessoa Cadastrada", [tec])
+    cand.post("/api/candidato/cv", headers=H, content_type="multipart/form-data",
+              data={"arquivo": (io.BytesIO(pdf_cv(CV.replace("jose.carlos@email.com", "proprio@ex.com"))), "meu.pdf")})
+
+    r = adm.post("/api/recrutamento/revisar", headers=H, json={"escopo": "importados"}).json
+    assert r["resumo"]["total"] == 1 and r["resumo"]["atualizado"] == 1 and r["resumo"]["nomes_corrigidos"] == 1
+    m = r["itens"][0]["mudancas"]
+    assert m["nome"]["depois"] == "Jose Carlos da Silva" and "Caixa / Operador(a)" in m["areas"]["depois"]
+    assert "Tecnologia" not in m["areas"]["depois"]
+    c = adm.get(f"/api/recrutamento/candidatos/{uid}").json
+    assert c["cidade"] == "Carpina" and c["escolaridade"] == "medio"
+    # perfil do próprio candidato não é sobrescrito
+    r = adm.post("/api/recrutamento/revisar", headers=H, json={"escopo": "todos"}).json
+    assert r["resumo"]["total"] == 2
+    assert cand.get("/api/candidato/perfil").json["nome"] == "Pessoa Cadastrada"
+    assert cand.get("/api/candidato/perfil").json["areas"] == ["Tecnologia"]
