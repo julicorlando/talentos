@@ -1,0 +1,27 @@
+# Coolify: crie um recurso "Docker Compose" apontando para este repositório.
+# Defina as variáveis em Environment Variables e o domínio https://talentos.shoppingcarpina.com.br no serviço "app".
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      - PUBLIC_URL=${PUBLIC_URL:-https://talentos.shoppingcarpina.com.br}
+      - SECRET_KEY=${SECRET_KEY}
+      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - ADMIN_NOME=${ADMIN_NOME:-Administrador}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - SMTP_SECURITY=${SMTP_SECURITY:-starttls}
+      - MAIL_FROM=${MAIL_FROM:-Banco de Talentos Shopping Carpina <talentos@shoppingcarpina.com.br>}
+      - SESSION_HOURS=${SESSION_HOURS:-12}
+      - MAX_CV_MB=${MAX_CV_MB:-5}
+    volumes:
+      - talentos-dados:/data
+
+volumes:
+  talentos-dados:

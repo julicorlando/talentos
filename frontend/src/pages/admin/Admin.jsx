@@ -1,0 +1,241 @@
+import { useState } from 'react'
+import { ICONES, Icone, Painel } from '../../components/Layout'
+import { Alerta, Campo, Carregando, Chips, Confirmar, Modal, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
+import { api, dataHoraBR, qs } from '../../lib/api'
+import { useAuth } from '../../lib/auth'
+import { Link, casar, useRota } from '../../lib/router'
+import { TrocarSenha } from '../candidato/Candidato'
+import { BancoTalentos, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
+
+export default function AreaAdmin() {
+  const { usuario } = useAuth()
+  const { path, query } = useRota()
+  const itens = [
+    { to: '/admin', label: 'Visão geral', icone: <Icone d={ICONES.painel} /> },
+    { to: '/admin/vagas', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
+    { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
+    { to: '/admin/lojas', label: 'Lojas', icone: <Icone d={ICONES.loja} /> },
+    { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
+    { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
+    { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
+    { to: '/admin/conta', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
+  ]
+  let pagina = <VisaoGeral />
+  const m = casar('/admin/vagas/:id', path)
+  if (m) pagina = <VagaCandidatos id={m.id} base="/admin" />
+  else if (path === '/admin/vagas') pagina = <VagasGestao base="/admin" />
+  else if (path === '/admin/banco') pagina = <BancoTalentos query={query} key={query.toString()} />
+  else if (path === '/admin/lojas') pagina = <Lojas />
+  else if (path === '/admin/usuarios') pagina = <Usuarios />
+  else if (path === '/admin/areas') pagina = <Areas />
+  else if (path === '/admin/auditoria') pagina = <Auditoria />
+  else if (path === '/admin/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><TrocarSenha /></>
+  return <Painel itens={itens} perfilTipo="Administrador" perfilNome={usuario.nome}>{pagina}</Painel>
+}
+
+const STATUS_NOMES = { recebida: 'Recebidas', em_analise: 'Em análise', entrevista: 'Entrevista', aprovada: 'Aprovadas', reprovada: 'Não selecionadas', desistiu: 'Desistências' }
+
+function VisaoGeral() {
+  const { dados: d, carregando } = useDados(() => api.get('/admin/painel'))
+  if (carregando) return <Carregando />
+  const maxArea = Math.max(1, ...d.por_area.map((a) => a.total))
+  const maxStatus = Math.max(1, ...d.por_status.map((a) => a.total))
+  return (
+    <>
+      <div className="cabecalho"><h1>Visão geral</h1><span className="spacer" /><Link to="/admin/vagas" className="btn">Gerenciar vagas</Link></div>
+      <div className="kpis">
+        <div className="kpi"><small>Candidatos ativos</small><b>{d.candidatos}</b><span className="small muted">+{d.candidatos_30d} em 30 dias</span></div>
+        <div className="kpi"><small>Vagas abertas</small><b>{d.vagas_abertas}</b><span className="small muted">{d.lojas} lojas cadastradas</span></div>
+        <div className="kpi"><small>Candidaturas</small><b>{d.candidaturas}</b><span className="small muted">+{d.candidaturas_7d} em 7 dias</span></div>
+        <div className="kpi"><small>Currículos em PDF</small><b>{d.com_cv}</b><span className="small muted">{d.lojistas} lojistas com acesso</span></div>
+      </div>
+      <div className="grid-2">
+        <div className="cartao">
+          <div className="cartao-titulo"><span className="marca" /><h2>Candidatos por área de interesse</h2></div>
+          <div className="barras">{d.por_area.map((a) => (
+            <div key={a.nome} className="barra-linha"><span>{a.nome}</span><span className="trilho"><i style={{ width: `${(a.total / maxArea) * 100}%` }} /></span><b>{a.total}</b></div>))}</div>
+        </div>
+        <div className="cartao">
+          <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Funil das candidaturas</h2></div>
+          {d.por_status.length === 0 ? <Vazio>Sem candidaturas ainda.</Vazio> :
+            <div className="barras">{d.por_status.map((a) => (
+              <div key={a.status} className="barra-linha"><span>{STATUS_NOMES[a.status] || a.status}</span><span className="trilho"><i style={{ width: `${(a.total / maxStatus) * 100}%`, background: 'var(--ocre)' }} /></span><b>{a.total}</b></div>))}</div>}
+        </div>
+      </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ lojas
+function Lojas() {
+  const toast = useToast()
+  const { dados, carregando, recarregar } = useDados(() => api.get('/admin/lojas'))
+  const [ed, setEd] = useState(null)
+  const [del, setDel] = useState(null)
+  const [erro, setErro] = useState('')
+  if (carregando && !dados) return <Carregando />
+  const salvar = async () => {
+    setErro('')
+    try { ed.id ? await api.put(`/admin/lojas/${ed.id}`, ed) : await api.post('/admin/lojas', ed); setEd(null); toast('Loja salva.'); recarregar() }
+    catch (e) { setErro(e.message) }
+  }
+  return (
+    <>
+      <div className="cabecalho"><h1>Lojas</h1><span className="spacer" /><button className="btn" onClick={() => setEd({ nome: '', segmento: '', luc: '', contato: '', ativo: true })}>+ Nova loja</button></div>
+      {dados.length === 0 ? <Vazio>Cadastre as lojas do shopping para vincular vagas e lojistas.</Vazio> : (
+        <div className="cartao tabela-wrap"><table className="tabela">
+          <thead><tr><th>Loja</th><th>Segmento</th><th>LUC</th><th>Vagas abertas</th><th>Usuários</th><th /></tr></thead>
+          <tbody>{dados.map((l) => (
+            <tr key={l.id} style={{ opacity: l.ativo ? 1 : .5 }}>
+              <td><b>{l.nome}</b>{!l.ativo && <span className="tag" style={{ marginLeft: 6 }}>inativa</span>}<div className="small muted">{l.contato}</div></td>
+              <td>{l.segmento}</td><td>{l.luc}</td><td>{l.vagas_abertas}</td><td>{l.usuarios}</td>
+              <td className="row" style={{ justifyContent: 'flex-end' }}>
+                <button className="btn ghost sm" onClick={() => setEd({ ...l, ativo: !!l.ativo })}>Editar</button>
+                <button className="btn ghost sm" onClick={() => setDel(l)}>Excluir</button></td>
+            </tr>))}</tbody></table></div>)}
+      {ed && <Modal titulo={ed.id ? 'Editar loja' : 'Nova loja'} onFechar={() => setEd(null)} largura={560}
+        rodape={<><button className="btn sec" onClick={() => setEd(null)}>Cancelar</button><button className="btn" onClick={salvar}>Salvar</button></>}>
+        <Campo label="Nome *"><input className="input" value={ed.nome} onChange={(e) => setEd({ ...ed, nome: e.target.value })} /></Campo>
+        <div className="grid-2">
+          <Campo label="Segmento"><input className="input" placeholder="Moda, alimentação…" value={ed.segmento || ''} onChange={(e) => setEd({ ...ed, segmento: e.target.value })} /></Campo>
+          <Campo label="LUC / piso"><input className="input" value={ed.luc || ''} onChange={(e) => setEd({ ...ed, luc: e.target.value })} /></Campo>
+        </div>
+        <Campo label="Contato (responsável, telefone)"><input className="input" value={ed.contato || ''} onChange={(e) => setEd({ ...ed, contato: e.target.value })} /></Campo>
+        {ed.id && <label className="check"><input type="checkbox" checked={ed.ativo} onChange={(e) => setEd({ ...ed, ativo: e.target.checked })} />Loja ativa</label>}
+        <Alerta>{erro}</Alerta>
+      </Modal>}
+      {del && <Confirmar titulo="Excluir loja" perigo botao="Excluir" onFechar={() => setDel(null)}
+        texto={`Excluir "${del.nome}"? As vagas da loja passam a aparecer como da administração e os lojistas ficam sem loja. Prefira desativar se houver histórico.`}
+        onConfirmar={async () => { await api.del(`/admin/lojas/${del.id}`); setDel(null); recarregar() }} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ usuários
+function Usuarios() {
+  const toast = useToast()
+  const { opcoes, usuario } = useAuth()
+  const { dados, carregando, recarregar } = useDados(() => api.get('/admin/usuarios'))
+  const { dados: lojas } = useDados(() => api.get('/admin/lojas'))
+  const [ed, setEd] = useState(null)
+  const [erro, setErro] = useState('')
+  const [senha, setSenha] = useState(null)
+  const [del, setDel] = useState(null)
+  if (carregando && !dados) return <Carregando />
+  const salvar = async () => {
+    setErro('')
+    try {
+      const r = ed.id ? await api.put(`/admin/usuarios/${ed.id}`, ed) : await api.post('/admin/usuarios', ed)
+      setEd(null); recarregar()
+      if (r.senha_provisoria) setSenha({ email: r.email, senha: r.senha_provisoria }); else toast('Usuário salvo.')
+    } catch (e) { setErro(e.message) }
+  }
+  return (
+    <>
+      <div className="cabecalho"><h1>Usuários da equipe</h1><span className="spacer" />
+        <button className="btn" onClick={() => setEd({ nome: '', email: '', role: 'lojista', loja_id: '', ver_banco: false, pode_publicar: false, area_ids: [], ativo: true })}>+ Novo usuário</button></div>
+      <Alerta tipo="info">Lojistas veem as candidaturas das vagas da própria loja. Com <b>acesso ao banco</b> liberado, também consultam o banco de talentos — limitado às áreas marcadas (nenhuma marcada = todas).</Alerta>
+      <div className="cartao tabela-wrap" style={{ marginTop: 16 }}><table className="tabela">
+        <thead><tr><th>Nome</th><th>Perfil</th><th>Loja</th><th>Permissões</th><th>Último acesso</th><th /></tr></thead>
+        <tbody>{dados.map((u) => (
+          <tr key={u.id} style={{ opacity: u.ativo ? 1 : .5 }}>
+            <td><b>{u.nome}</b><div className="small muted">{u.email}</div></td>
+            <td><span className={'tag ' + (u.role === 'admin' ? 'navy' : 'teal')}>{u.role === 'admin' ? 'Administrador' : 'Lojista'}</span>{!u.ativo && <span className="tag" style={{ marginLeft: 4 }}>inativo</span>}</td>
+            <td>{u.loja_nome || '—'}</td>
+            <td className="small">{u.role === 'admin' ? 'Acesso total' : <>
+              {u.pode_publicar ? 'Publica vagas' : 'Só visualiza vagas'}<br />
+              {u.ver_banco ? `Banco: ${u.area_ids.length ? u.area_ids.map((a) => opcoes?.areas.find((x) => x.id === a)?.nome).filter(Boolean).join(', ') : 'todas as áreas'}` : 'Sem acesso ao banco'}</>}</td>
+            <td className="small">{u.ultimo_login ? dataHoraBR(u.ultimo_login) : 'Nunca acessou'}</td>
+            <td><div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+              <button className="btn ghost sm" onClick={() => setEd({ ...u, loja_id: u.loja_id || '' })}>Editar</button>
+              <button className="btn ghost sm" onClick={async () => { const r = await api.post(`/admin/usuarios/${u.id}/nova-senha`); setSenha({ email: u.email, senha: r.senha_provisoria }) }}>Nova senha</button>
+              {u.id !== usuario.id && <button className="btn ghost sm" onClick={() => setDel(u)}>Excluir</button>}
+            </div></td>
+          </tr>))}</tbody></table></div>
+
+      {ed && <Modal titulo={ed.id ? 'Editar usuário' : 'Novo usuário'} onFechar={() => setEd(null)} largura={640}
+        rodape={<><button className="btn sec" onClick={() => setEd(null)}>Cancelar</button><button className="btn" onClick={salvar}>{ed.id ? 'Salvar' : 'Criar e enviar acesso'}</button></>}>
+        <div className="grid-2">
+          <Campo label="Nome *"><input className="input" value={ed.nome} onChange={(e) => setEd({ ...ed, nome: e.target.value })} /></Campo>
+          <Campo label="E-mail *"><input className="input" type="email" disabled={!!ed.id} value={ed.email} onChange={(e) => setEd({ ...ed, email: e.target.value })} /></Campo>
+          <Campo label="Perfil"><select className="input" value={ed.role} onChange={(e) => setEd({ ...ed, role: e.target.value })}>
+            <option value="lojista">Lojista</option><option value="admin">Administrador (acesso total)</option></select></Campo>
+          {ed.role === 'lojista' && <Campo label="Loja *"><select className="input" value={ed.loja_id} onChange={(e) => setEd({ ...ed, loja_id: e.target.value })}>
+            <option value="">Selecione…</option>{lojas?.filter((l) => l.ativo).map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></Campo>}
+        </div>
+        {ed.role === 'lojista' && <>
+          <label className="check"><input type="checkbox" checked={ed.pode_publicar} onChange={(e) => setEd({ ...ed, pode_publicar: e.target.checked })} />Pode publicar e editar vagas da loja</label>
+          <label className="check"><input type="checkbox" checked={ed.ver_banco} onChange={(e) => setEd({ ...ed, ver_banco: e.target.checked })} />Pode consultar o banco de talentos</label>
+          {ed.ver_banco && <Campo label="Áreas que pode consultar no banco" ajuda="Nenhuma selecionada = todas as áreas.">
+            <Chips opcoes={(opcoes?.areas || []).map((a) => ({ valor: a.id, label: a.nome }))} valor={ed.area_ids} onChange={(v) => setEd({ ...ed, area_ids: v })} /></Campo>}
+        </>}
+        {ed.id && ed.id !== usuario.id && <label className="check"><input type="checkbox" checked={ed.ativo} onChange={(e) => setEd({ ...ed, ativo: e.target.checked })} />Usuário ativo</label>}
+        {!ed.id && <p className="small muted" style={{ margin: 0 }}>Uma senha provisória será gerada e enviada por e-mail. No primeiro acesso o usuário confirma o código de verificação e define a própria senha.</p>}
+        <Alerta>{erro}</Alerta>
+      </Modal>}
+      {senha && <Modal titulo="Senha provisória" onFechar={() => setSenha(null)} largura={480} rodape={<button className="btn" onClick={() => setSenha(null)}>Fechar</button>}>
+        <p style={{ margin: 0 }}>Enviada para <b>{senha.email}</b>. Ela aparece só desta vez:</p>
+        <code style={{ fontSize: '1.4rem', background: 'var(--fundo)', padding: '12px 16px', borderRadius: 4, userSelect: 'all' }}>{senha.senha}</code>
+      </Modal>}
+      {del && <Confirmar titulo="Excluir usuário" perigo botao="Excluir" onFechar={() => setDel(null)} texto={`Excluir o acesso de ${del.nome}?`}
+        onConfirmar={async () => { await api.del(`/admin/usuarios/${del.id}`); setDel(null); recarregar() }} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ áreas
+function Areas() {
+  const { dados, carregando, recarregar } = useDados(() => api.get('/admin/areas'))
+  const [nome, setNome] = useState('')
+  const [erro, setErro] = useState('')
+  if (carregando && !dados) return <Carregando />
+  return (
+    <>
+      <div className="cabecalho"><h1>Áreas de interesse</h1></div>
+      <p className="muted">As áreas organizam as vagas, os interesses dos candidatos e as permissões de consulta dos lojistas.</p>
+      <form className="row" style={{ marginBottom: 16 }} onSubmit={async (e) => {
+        e.preventDefault(); setErro('')
+        try { await api.post('/admin/areas', { nome }); setNome(''); recarregar() } catch (e) { setErro(e.message) }
+      }}><input className="input" style={{ maxWidth: 360 }} placeholder="Nova área" value={nome} onChange={(e) => setNome(e.target.value)} /><button className="btn">Adicionar</button></form>
+      <Alerta>{erro}</Alerta>
+      <div className="cartao tabela-wrap"><table className="tabela"><thead><tr><th>Área</th><th>Candidatos interessados</th><th>Situação</th><th /></tr></thead>
+        <tbody>{dados.map((a) => <tr key={a.id} style={{ opacity: a.ativo ? 1 : .5 }}><td><b>{a.nome}</b></td><td>{a.candidatos}</td><td>{a.ativo ? 'Ativa' : 'Oculta'}</td>
+          <td><button className="btn ghost sm" onClick={async () => { await api.put(`/admin/areas/${a.id}`, { ativo: !a.ativo }); recarregar() }}>{a.ativo ? 'Ocultar' : 'Reativar'}</button></td></tr>)}</tbody></table></div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ auditoria
+const ACOES = { login: 'Login', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
+  status_candidatura: 'Mudou situação', vaga_criada: 'Criou vaga', vaga_editada: 'Editou vaga', vaga_excluida: 'Excluiu vaga', usuario_criado: 'Criou usuário',
+  usuario_editado: 'Editou usuário', usuario_excluido: 'Excluiu usuário', senha_resetada: 'Gerou nova senha', loja_criada: 'Criou loja', loja_editada: 'Editou loja',
+  loja_excluida: 'Excluiu loja', candidato_excluido: 'Excluiu candidato', candidato_editado: 'Editou candidato', conta_excluida_pelo_titular: 'Candidato excluiu a conta', trocou_senha: 'Trocou senha' }
+
+function Auditoria() {
+  const [acao, setAcao] = useState('')
+  const [busca, setBusca] = useState('')
+  const [pagina, setPagina] = useState(1)
+  const b = useAtraso(busca)
+  const { dados, carregando } = useDados(() => api.get('/admin/auditoria' + qs({ acao, q: b, pagina })), [acao, b, pagina])
+  return (
+    <>
+      <div className="cabecalho"><h1>Auditoria</h1></div>
+      <p className="muted">Registro de acessos a perfis e currículos e de alterações administrativas — base para atender solicitações da LGPD.</p>
+      <div className="filtros">
+        <input className="input" placeholder="Buscar por usuário ou alvo…" value={busca} onChange={(e) => { setPagina(1); setBusca(e.target.value) }} />
+        <select className="input" style={{ maxWidth: 260 }} value={acao} onChange={(e) => { setPagina(1); setAcao(e.target.value) }}>
+          <option value="">Todas as ações</option>{Object.entries(ACOES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      </div>
+      {carregando && !dados ? <Carregando /> : (
+        <div className="cartao tabela-wrap"><table className="tabela"><thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Alvo</th><th>Detalhe</th><th>IP</th></tr></thead>
+          <tbody>{dados.itens.map((a) => <tr key={a.id}><td className="small">{dataHoraBR(a.created_at)}</td><td>{a.user_nome || '—'}</td><td>{ACOES[a.acao] || a.acao}</td>
+            <td className="small">{a.alvo}</td><td className="small muted" style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.detalhe}</td><td className="small">{a.ip}</td></tr>)}</tbody></table>
+          {dados.total > 50 && <div className="paginacao">
+            <button className="btn sec sm" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>← Anterior</button>
+            <span className="small">Página {pagina} de {Math.ceil(dados.total / 50)}</span>
+            <button className="btn sec sm" disabled={pagina >= Math.ceil(dados.total / 50)} onClick={() => setPagina(pagina + 1)}>Próxima →</button></div>}
+        </div>)}
+    </>
+  )
+}
+

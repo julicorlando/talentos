@@ -1,0 +1,7 @@
+.git
+**/node_modules
+frontend/dist
+backend/data
+backend/data-demo
+**/__pycache__
+.env

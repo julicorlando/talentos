@@ -1,0 +1,85 @@
+import os
+
+from flask import current_app
+
+from .db import ESCOLARIDADES, STATUS_CANDIDATURA, TIPOS_CONTRATO, TURNOS, q
+from .triagem import completude
+
+ESC_LABEL = dict(ESCOLARIDADES)
+TURNO_LABEL = dict(TURNOS)
+CONTRATO_LABEL = dict(TIPOS_CONTRATO)
+STATUS_LABEL = dict(STATUS_CANDIDATURA)
+
+CAMPOS_PERFIL = ["telefone", "whatsapp", "cidade", "bairro", "escolaridade", "curso", "resumo", "experiencias",
+                 "habilidades", "turnos", "pretensao_salarial", "disponibilidade_imediata", "primeiro_emprego",
+                 "pcd", "linkedin", "no_banco"]
+CAMPOS_BOOL = {"whatsapp", "disponibilidade_imediata", "primeiro_emprego", "pcd", "no_banco"}
+LIMITES = {"resumo": 2000, "experiencias": 5000, "habilidades": 1000, "curso": 200, "linkedin": 300,
+           "telefone": 30, "cidade": 80, "bairro": 80, "pretensao_salarial": 60}
+
+
+def areas_do_candidato(uid):
+    return [r["area_id"] for r in q("SELECT area_id FROM candidato_areas WHERE user_id = ?", (uid,))]
+
+
+def carrega_candidato(uid, incluir_contato=True):
+    row = q("""SELECT u.id, u.nome, u.email, u.created_at, u.ativo, c.*
+               FROM users u JOIN candidatos c ON c.user_id = u.id WHERE u.id = ?""", (uid,), one=True)
+    if not row:
+        return None
+    return formata_candidato(row, areas_do_candidato(uid), incluir_contato)
+
+
+def formata_candidato(row, area_ids, incluir_contato=True):
+    c = dict(row)
+    c["id"] = c.get("id") or c.get("user_id")
+    c["area_ids"] = area_ids
+    nomes = {a["id"]: a["nome"] for a in q("SELECT id, nome FROM areas")}
+    c["areas"] = [nomes[a] for a in area_ids if a in nomes]
+    c["escolaridade_label"] = ESC_LABEL.get(c.get("escolaridade") or "", "")
+    c["turnos_lista"] = [t for t in (c.get("turnos") or "").split(",") if t]
+    c["completude"] = completude(c, len(area_ids))
+    c["tem_cv"] = bool(c.get("cv_arquivo"))
+    for b in CAMPOS_BOOL:
+        if b in c:
+            c[b] = bool(c[b])
+    c.pop("cv_arquivo", None)
+    if not incluir_contato:
+        for k in ("email", "telefone", "linkedin"):
+            c.pop(k, None)
+    return c
+
+
+def formata_vaga(v, publico=False):
+    v = dict(v)
+    v["tipo_contrato_label"] = CONTRATO_LABEL.get(v.get("tipo_contrato") or "", "")
+    v["turno_label"] = TURNO_LABEL.get(v.get("turno") or "", "")
+    v["escolaridade_label"] = ESC_LABEL.get(v.get("escolaridade_min") or "", "")
+    v["confidencial"] = bool(v.get("confidencial"))
+    if v["confidencial"] and publico:
+        v["loja_nome"] = "Loja do Shopping Carpina (confidencial)"
+        v.pop("loja_id", None)
+    if publico:
+        for k in ("palavras_chave", "criado_por"):
+            v.pop(k, None)
+    return v
+
+
+SQL_VAGA = """SELECT v.*, l.nome AS loja_nome, l.segmento AS loja_segmento, a.nome AS area_nome,
+  (SELECT COUNT(*) FROM candidaturas c WHERE c.vaga_id = v.id) AS total_candidaturas
+  FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id LEFT JOIN areas a ON a.id = v.area_id"""
+
+
+def caminho_cv(nome_arquivo):
+    return os.path.join(current_app.config["UPLOAD_DIR"], nome_arquivo)
+
+
+def opcoes():
+    return {
+        "escolaridades": [{"valor": k, "label": v} for k, v in ESCOLARIDADES],
+        "turnos": [{"valor": k, "label": v} for k, v in TURNOS],
+        "tipos_contrato": [{"valor": k, "label": v} for k, v in TIPOS_CONTRATO],
+        "status_candidatura": [{"valor": k, "label": v} for k, v in STATUS_CANDIDATURA],
+        "areas": q("SELECT id, nome FROM areas WHERE ativo = 1 ORDER BY nome"),
+        "cidade_sede": current_app.config["CIDADE_SEDE"],
+    }

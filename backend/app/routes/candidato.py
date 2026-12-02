@@ -1,0 +1,215 @@
+import json
+import os
+import secrets
+
+from flask import Blueprint, current_app, g, jsonify, request, send_file
+
+from ..db import agora, q, x
+from ..security import auditar, confere_senha, erro, fecha_sessao, requer
+from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, areas_do_candidato,
+                        caminho_cv, carrega_candidato, formata_vaga)
+from ..triagem import calcula
+
+bp = Blueprint("candidato", __name__, url_prefix="/api/candidato")
+
+
+@bp.get("/perfil")
+@requer("candidato")
+def get_perfil():
+    return jsonify(carrega_candidato(g.user["id"]))
+
+
+@bp.put("/perfil")
+@requer("candidato")
+def put_perfil():
+    d = request.get_json(silent=True) or {}
+    uid = g.user["id"]
+    sets, params = [], []
+    for campo in CAMPOS_PERFIL:
+        if campo not in d:
+            continue
+        val = d[campo]
+        if campo in CAMPOS_BOOL:
+            val = 1 if val else 0
+        elif campo == "turnos":
+            if isinstance(val, list):
+                val = ",".join(t for t in val if t in ("manha", "tarde", "noite", "integral", "flexivel"))
+        else:
+            val = str(val or "").strip()[: LIMITES.get(campo, 500)]
+        sets.append(f"{campo} = ?")
+        params.append(val)
+    nome = (d.get("nome") or "").strip()
+    if nome:
+        if len(nome) < 3:
+            return erro("Informe seu nome completo.")
+        x("UPDATE users SET nome = ? WHERE id = ?", (nome[:120], uid))
+    if sets:
+        sets.append("updated_at = ?")
+        params.append(agora())
+        x(f"UPDATE candidatos SET {', '.join(sets)} WHERE user_id = ?", (*params, uid))
+    if "area_ids" in d and isinstance(d["area_ids"], list):
+        validas = {a["id"] for a in q("SELECT id FROM areas WHERE ativo = 1")}
+        ids = [int(a) for a in d["area_ids"] if str(a).isdigit() and int(a) in validas][:5]
+        x("DELETE FROM candidato_areas WHERE user_id = ?", (uid,))
+        for a in ids:
+            x("INSERT INTO candidato_areas (user_id, area_id) VALUES (?,?)", (uid, a))
+    recalcula_scores(uid)
+    return jsonify(carrega_candidato(uid))
+
+
+def recalcula_scores(uid):
+    cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    areas = areas_do_candidato(uid)
+    for c in q("""SELECT c.id, v.* FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id
+                  WHERE c.candidato_id = ? AND v.status != 'encerrada'""", (uid,)):
+        score, _ = calcula(cand, areas, c)
+        x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, c["id"]))
+
+
+@bp.post("/cv")
+@requer("candidato")
+def enviar_cv():
+    f = request.files.get("arquivo")
+    if not f or not f.filename:
+        return erro("Selecione um arquivo PDF.")
+    dados = f.read(current_app.config["MAX_CV_MB"] * 1024 * 1024 + 1)
+    if len(dados) > current_app.config["MAX_CV_MB"] * 1024 * 1024:
+        return erro(f"O arquivo deve ter no máximo {current_app.config['MAX_CV_MB']} MB.")
+    if not dados.startswith(b"%PDF-"):
+        return erro("Envie o currículo em formato PDF.")
+    uid = g.user["id"]
+    antigo = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    nome = f"{uid}_{secrets.token_hex(12)}.pdf"
+    with open(caminho_cv(nome), "wb") as out:
+        out.write(dados)
+    original = os.path.basename(f.filename)[:120]
+    x("UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, updated_at = ? WHERE user_id = ?",
+      (nome, original, agora(), agora(), uid))
+    if antigo and antigo["cv_arquivo"]:
+        try:
+            os.remove(caminho_cv(antigo["cv_arquivo"]))
+        except OSError:
+            pass
+    return jsonify(carrega_candidato(uid))
+
+
+@bp.get("/cv")
+@requer("candidato")
+def baixar_cv():
+    c = q("SELECT cv_arquivo, cv_nome_original FROM candidatos WHERE user_id = ?", (g.user["id"],), one=True)
+    if not c or not c["cv_arquivo"] or not os.path.exists(caminho_cv(c["cv_arquivo"])):
+        return erro("Nenhum currículo enviado.", 404)
+    return send_file(caminho_cv(c["cv_arquivo"]), mimetype="application/pdf",
+                     download_name=c["cv_nome_original"] or "curriculo.pdf")
+
+
+@bp.delete("/cv")
+@requer("candidato")
+def remover_cv():
+    c = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (g.user["id"],), one=True)
+    if c and c["cv_arquivo"]:
+        try:
+            os.remove(caminho_cv(c["cv_arquivo"]))
+        except OSError:
+            pass
+    x("UPDATE candidatos SET cv_arquivo = NULL, cv_nome_original = NULL, cv_enviado_em = NULL WHERE user_id = ?",
+      (g.user["id"],))
+    return jsonify(carrega_candidato(g.user["id"]))
+
+
+@bp.get("/candidaturas")
+@requer("candidato")
+def minhas_candidaturas():
+    rows = q("""SELECT c.id, c.status, c.created_at, c.updated_at, v.id AS vaga_id, v.titulo, v.status AS vaga_status,
+                       v.confidencial, l.nome AS loja_nome
+                FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id LEFT JOIN lojas l ON l.id = v.loja_id
+                WHERE c.candidato_id = ? ORDER BY c.created_at DESC""", (g.user["id"],))
+    for r in rows:
+        r["status_label"] = STATUS_LABEL.get(r["status"], r["status"])
+        if r["confidencial"]:
+            r["loja_nome"] = "Confidencial"
+    return jsonify(rows)
+
+
+@bp.post("/vagas/<int:vid>/candidatar")
+@requer("candidato")
+def candidatar(vid):
+    uid = g.user["id"]
+    vaga = q("SELECT * FROM vagas WHERE id = ?", (vid,), one=True)
+    if not vaga or vaga["status"] != "aberta":
+        return erro("Esta vaga não está aberta para candidaturas.", 400)
+    cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    if not cand.get("telefone") or not cand.get("escolaridade") or not cand.get("cidade"):
+        return erro("Complete seu perfil (telefone, cidade e escolaridade) antes de se candidatar.", 400,
+                    codigo="perfil_incompleto")
+    if q("SELECT id FROM candidaturas WHERE vaga_id = ? AND candidato_id = ?", (vid, uid), one=True):
+        x("UPDATE candidaturas SET status = 'recebida', updated_at = ? WHERE vaga_id = ? AND candidato_id = ? "
+          "AND status = 'desistiu'", (agora(), vid, uid))
+        return jsonify({"ok": True, "mensagem": "Você já se candidatou a esta vaga."})
+    score, _ = calcula(cand, areas_do_candidato(uid), vaga)
+    now = agora()
+    x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
+      (vid, uid, score, now, now))
+    return jsonify({"ok": True, "mensagem": "Candidatura enviada! Acompanhe o andamento em Minhas candidaturas."})
+
+
+@bp.post("/candidaturas/<int:cid>/desistir")
+@requer("candidato")
+def desistir(cid):
+    x("UPDATE candidaturas SET status = 'desistiu', updated_at = ? WHERE id = ? AND candidato_id = ?",
+      (agora(), cid, g.user["id"]))
+    return jsonify({"ok": True})
+
+
+@bp.get("/meus-dados")
+@requer("candidato")
+def exportar():
+    """LGPD: portabilidade dos dados do titular."""
+    uid = g.user["id"]
+    dados = {
+        "perfil": carrega_candidato(uid),
+        "candidaturas": q("""SELECT v.titulo, c.status, c.created_at FROM candidaturas c
+                             JOIN vagas v ON v.id = c.vaga_id WHERE c.candidato_id = ?""", (uid,)),
+        "acessos_ao_seu_perfil": q("""SELECT user_nome AS quem, acao, created_at FROM auditoria
+                                      WHERE alvo = ? ORDER BY id DESC LIMIT 200""", (f"candidato:{uid}",)),
+    }
+    resp = current_app.response_class(json.dumps(dados, ensure_ascii=False, indent=2), mimetype="application/json")
+    resp.headers["Content-Disposition"] = "attachment; filename=meus-dados-banco-de-talentos.json"
+    return resp
+
+
+@bp.post("/excluir-conta")
+@requer("candidato")
+def excluir_conta():
+    d = request.get_json(silent=True) or {}
+    if not confere_senha(d.get("senha") or "", g.user["senha_hash"]):
+        return erro("Senha incorreta.")
+    uid = g.user["id"]
+    c = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    if c and c["cv_arquivo"]:
+        try:
+            os.remove(caminho_cv(c["cv_arquivo"]))
+        except OSError:
+            pass
+    auditar("conta_excluida_pelo_titular", f"user:{uid}")
+    x("DELETE FROM users WHERE id = ?", (uid,))
+    return fecha_sessao(jsonify({"ok": True}))
+
+
+@bp.get("/vagas-sugeridas")
+@requer("candidato")
+def sugeridas():
+    uid = g.user["id"]
+    cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    areas = areas_do_candidato(uid)
+    ja = {r["vaga_id"] for r in q("SELECT vaga_id FROM candidaturas WHERE candidato_id = ?", (uid,))}
+    out = []
+    for v in q(SQL_VAGA + " WHERE v.status = 'aberta'"):
+        if v["id"] in ja:
+            continue
+        score, _ = calcula(cand, areas, v)
+        fv = formata_vaga(v, publico=True)
+        fv["aderencia"] = score
+        out.append(fv)
+    out.sort(key=lambda v: -v["aderencia"])
+    return jsonify(out[:6])

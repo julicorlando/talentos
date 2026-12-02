@@ -1,0 +1,222 @@
+import sqlite3
+from datetime import datetime, timezone
+
+from flask import current_app, g
+
+ESCOLARIDADES = [
+    ("fundamental_incompleto", "Fundamental incompleto"),
+    ("fundamental", "Fundamental completo"),
+    ("medio_incompleto", "Médio incompleto"),
+    ("medio", "Médio completo"),
+    ("tecnico", "Técnico"),
+    ("superior_incompleto", "Superior incompleto"),
+    ("superior", "Superior completo"),
+    ("pos", "Pós-graduação"),
+]
+ESCOLARIDADE_NIVEL = {k: i for i, (k, _) in enumerate(ESCOLARIDADES)}
+
+TURNOS = [("manha", "Manhã"), ("tarde", "Tarde"), ("noite", "Noite"), ("integral", "Integral"), ("flexivel", "Flexível")]
+TIPOS_CONTRATO = [("clt", "CLT"), ("temporario", "Temporário"), ("estagio", "Estágio"),
+                  ("aprendiz", "Jovem Aprendiz"), ("pj", "PJ"), ("freelancer", "Freelancer")]
+STATUS_CANDIDATURA = [("recebida", "Recebida"), ("em_analise", "Em análise"), ("entrevista", "Entrevista"),
+                      ("aprovada", "Aprovada"), ("reprovada", "Não selecionada"), ("desistiu", "Desistiu")]
+
+AREAS_PADRAO = [
+    "Vendas / Atendimento", "Caixa / Operador(a)", "Estoque / Logística", "Alimentação / Cozinha",
+    "Garçom / Salão", "Gerência / Supervisão", "Administrativo / Financeiro", "Marketing / Mídias sociais",
+    "Limpeza / Serviços gerais", "Segurança", "Manutenção", "Estética / Beleza", "Tecnologia", "Recepção",
+]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS lojas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    segmento TEXT DEFAULT '',
+    luc TEXT DEFAULT '',
+    contato TEXT DEFAULT '',
+    ativo INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    nome TEXT NOT NULL,
+    senha_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin','lojista','candidato')),
+    ativo INTEGER NOT NULL DEFAULT 1,
+    email_verificado INTEGER NOT NULL DEFAULT 0,
+    loja_id INTEGER REFERENCES lojas(id) ON DELETE SET NULL,
+    ver_banco INTEGER NOT NULL DEFAULT 0,
+    pode_publicar INTEGER NOT NULL DEFAULT 0,
+    trocar_senha INTEGER NOT NULL DEFAULT 0,
+    token_version INTEGER NOT NULL DEFAULT 0,
+    falhas_login INTEGER NOT NULL DEFAULT 0,
+    bloqueado_ate TEXT,
+    ultimo_login TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS areas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL UNIQUE,
+    ativo INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS lojista_areas (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, area_id)
+);
+
+CREATE TABLE IF NOT EXISTS candidatos (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    telefone TEXT DEFAULT '',
+    whatsapp INTEGER NOT NULL DEFAULT 1,
+    cidade TEXT DEFAULT '',
+    bairro TEXT DEFAULT '',
+    escolaridade TEXT DEFAULT '',
+    curso TEXT DEFAULT '',
+    resumo TEXT DEFAULT '',
+    experiencias TEXT DEFAULT '',
+    habilidades TEXT DEFAULT '',
+    turnos TEXT DEFAULT '',
+    pretensao_salarial TEXT DEFAULT '',
+    disponibilidade_imediata INTEGER NOT NULL DEFAULT 0,
+    primeiro_emprego INTEGER NOT NULL DEFAULT 0,
+    pcd INTEGER NOT NULL DEFAULT 0,
+    linkedin TEXT DEFAULT '',
+    no_banco INTEGER NOT NULL DEFAULT 1,
+    cv_arquivo TEXT,
+    cv_nome_original TEXT,
+    cv_enviado_em TEXT,
+    consentimento_em TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS candidato_areas (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, area_id)
+);
+
+CREATE TABLE IF NOT EXISTS vagas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    titulo TEXT NOT NULL,
+    loja_id INTEGER REFERENCES lojas(id) ON DELETE SET NULL,
+    area_id INTEGER REFERENCES areas(id) ON DELETE SET NULL,
+    descricao TEXT DEFAULT '',
+    requisitos TEXT DEFAULT '',
+    beneficios TEXT DEFAULT '',
+    tipo_contrato TEXT DEFAULT 'clt',
+    turno TEXT DEFAULT '',
+    salario TEXT DEFAULT '',
+    escolaridade_min TEXT DEFAULT '',
+    palavras_chave TEXT DEFAULT '',
+    quantidade INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'aberta' CHECK (status IN ('aberta','pausada','encerrada')),
+    confidencial INTEGER NOT NULL DEFAULT 0,
+    criado_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    encerra_em TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS candidaturas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vaga_id INTEGER NOT NULL REFERENCES vagas(id) ON DELETE CASCADE,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'recebida',
+    score INTEGER NOT NULL DEFAULT 0,
+    observacao TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (vaga_id, candidato_id)
+);
+
+CREATE TABLE IF NOT EXISTS otp_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    finalidade TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expira_em TEXT NOT NULL,
+    tentativas INTEGER NOT NULL DEFAULT 0,
+    usado INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auditoria (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    user_nome TEXT,
+    acao TEXT NOT NULL,
+    alvo TEXT DEFAULT '',
+    detalhe TEXT DEFAULT '',
+    ip TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
+CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);
+CREATE INDEX IF NOT EXISTS idx_cand_user ON candidaturas(candidato_id);
+CREATE INDEX IF NOT EXISTS idx_otp_user ON otp_codes(user_id, finalidade);
+CREATE INDEX IF NOT EXISTS idx_audit_data ON auditoria(created_at);
+"""
+
+
+def agora():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_dt(s):
+    if not s:
+        return None
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def connect(path):
+    conn = sqlite3.connect(path, timeout=15, detect_types=0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+def get_db():
+    if "db" not in g:
+        g.db = connect(current_app.config["DATABASE_PATH"])
+    return g.db
+
+
+def close_db(_exc=None):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def q(sql, params=(), one=False):
+    cur = get_db().execute(sql, params)
+    rows = cur.fetchall()
+    if one:
+        return dict(rows[0]) if rows else None
+    return [dict(r) for r in rows]
+
+
+def x(sql, params=()):
+    db = get_db()
+    cur = db.execute(sql, params)
+    db.commit()
+    return cur.lastrowid
+
+
+def init_db(app):
+    import os
+    os.makedirs(app.config["DATA_DIR"], exist_ok=True)
+    os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
+    conn = connect(app.config["DATABASE_PATH"])
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.executescript(SCHEMA)
+    if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:
+        conn.executemany("INSERT INTO areas (nome) VALUES (?)", [(a,) for a in AREAS_PADRAO])
+    conn.commit()
+    conn.close()

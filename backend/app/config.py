@@ -1,0 +1,74 @@
+import os
+import secrets
+
+
+def _bool(name, default=False):
+    v = os.environ.get(name)
+    if v is None:
+        return default
+    return v.strip().lower() in ("1", "true", "yes", "sim", "on")
+
+
+class Config:
+    # Diretório persistente (volume no Coolify): banco SQLite + currículos
+    DATA_DIR = os.environ.get("DATA_DIR", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data")))
+    DATABASE_PATH = os.environ.get("DATABASE_PATH") or os.path.join(DATA_DIR, "talentos.db")
+    UPLOAD_DIR = os.path.join(DATA_DIR, "cvs")
+
+    SECRET_KEY = os.environ.get("SECRET_KEY") or ""
+    PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://talentos.shoppingcarpina.com.br").rstrip("/")
+
+    # Sessão
+    SESSION_HOURS = int(os.environ.get("SESSION_HOURS", "12"))
+    COOKIE_SECURE = _bool("COOKIE_SECURE", True)
+    COOKIE_NAME = "talentos_sessao"
+
+    # MFA por e-mail
+    OTP_TTL_MIN = int(os.environ.get("OTP_TTL_MIN", "10"))
+    OTP_MAX_TENTATIVAS = 5
+    OTP_REENVIO_SEG = 60
+    LOGIN_MAX_FALHAS = 5
+    LOGIN_BLOQUEIO_MIN = 15
+
+    # SMTP
+    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+    SMTP_USER = os.environ.get("SMTP_USER", "")
+    SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+    SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "starttls").lower()  # starttls | ssl | none
+    MAIL_FROM = os.environ.get("MAIL_FROM", "Banco de Talentos Shopping Carpina <talentos@shoppingcarpina.com.br>")
+    # Sem SMTP configurado, os códigos vão para o log (apenas para testes)
+    MAIL_LOG_ONLY = _bool("MAIL_LOG_ONLY", False)
+
+    # Admin inicial (criado apenas se não existir nenhum admin)
+    ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "")
+    ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+    ADMIN_NOME = os.environ.get("ADMIN_NOME", "Administrador")
+
+    MAX_CV_MB = int(os.environ.get("MAX_CV_MB", "5"))
+
+    # Cidade-sede e cidades próximas (usadas na triagem)
+    CIDADE_SEDE = os.environ.get("CIDADE_SEDE", "Carpina")
+    CIDADES_PROXIMAS = [c.strip() for c in os.environ.get(
+        "CIDADES_PROXIMAS",
+        "Lagoa de Itaenga,Paudalho,Tracunhaém,Nazaré da Mata,Lagoa do Carro,Feira Nova,"
+        "Limoeiro,Buenos Aires,Vicência,Glória do Goitá,Chã de Alegria,Aliança",
+    ).split(",") if c.strip()]
+
+    TESTING = _bool("TESTING", False)
+
+
+def ensure_secret(cfg):
+    if not cfg.get("SECRET_KEY"):
+        # Gera e persiste uma chave no volume para não derrubar sessões a cada deploy
+        path = os.path.join(cfg["DATA_DIR"], ".secret_key")
+        os.makedirs(cfg["DATA_DIR"], exist_ok=True)
+        if os.path.exists(path):
+            with open(path) as f:
+                cfg["SECRET_KEY"] = f.read().strip()
+        else:
+            key = secrets.token_urlsafe(48)
+            with open(path, "w") as f:
+                f.write(key)
+            os.chmod(path, 0o600)
+            cfg["SECRET_KEY"] = key
