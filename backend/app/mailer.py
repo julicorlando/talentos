@@ -24,7 +24,7 @@ def _layout(titulo, corpo_html, public_url):
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:6px;overflow:hidden">
 <tr>{barras}</tr>
 <tr><td colspan="5" style="padding:28px 32px 8px">
-<img src="{public_url}/logo.png" alt="Shopping Carpina" width="200" style="display:block;border:0;width:200px;height:auto">
+<img src="cid:logo-shopping-carpina" alt="Shopping Carpina" width="200" style="display:block;border:0;width:200px;height:auto">
 </td></tr>
 <tr><td colspan="5" style="padding:8px 32px 28px;font-size:15px;line-height:1.55">
 <h1 style="font-size:20px;margin:16px 0 12px;color:{NAVY}">{titulo}</h1>
@@ -33,6 +33,26 @@ def _layout(titulo, corpo_html, public_url):
 <tr><td colspan="5" style="padding:16px 32px;background:{NAVY};color:#cfd6e4;font-size:12px">
 Banco de Talentos Shopping Carpina · Este é um e-mail automático, não responda.
 </td></tr></table></td></tr></table></body></html>"""
+
+
+_LOGO = None
+
+
+def _logo_bytes():
+    global _LOGO
+    if _LOGO is None:
+        import os
+        with open(os.path.join(os.path.dirname(__file__), "email_assets", "logo.png"), "rb") as fh:
+            _LOGO = fh.read()
+    return _LOGO
+
+
+def _anexa_html(msg, html):
+    """Adiciona o HTML com a logo embutida (CID), para aparecer mesmo com imagens externas bloqueadas."""
+    msg.add_alternative(html, subtype="html")
+    if "cid:logo-shopping-carpina" in html:
+        msg.get_payload()[-1].add_related(_logo_bytes(), "image", "png", cid="<logo-shopping-carpina>",
+                                          filename="logo.png", disposition="inline")
 
 
 def _enviar_sync(cfg, para, assunto, html, texto):
@@ -45,7 +65,7 @@ def _enviar_sync(cfg, para, assunto, html, texto):
     msg["To"] = para
     msg["Message-ID"] = make_msgid(domain="shoppingcarpina.com.br")
     msg.set_content(texto)
-    msg.add_alternative(html, subtype="html")
+    _anexa_html(msg, html)
     try:
         if cfg["SMTP_SECURITY"] == "ssl":
             with smtplib.SMTP_SSL(cfg["SMTP_HOST"], cfg["SMTP_PORT"], context=ssl.create_default_context(), timeout=20) as s:
@@ -167,9 +187,9 @@ def testar_smtp(cfg, para, host=None, porta=None, seguranca=None):
         msg["Message-ID"] = make_msgid(domain="shoppingcarpina.com.br")
         texto = f"Este é um e-mail de teste do Banco de Talentos.\nServidor: {host}:{porta} ({seguranca})."
         msg.set_content(texto)
-        msg.add_alternative(_layout("E-mail funcionando!", f"<p>{texto.replace(chr(10), '<br>')}</p>"
+        _anexa_html(msg, _layout("E-mail funcionando!", f"<p>{texto.replace(chr(10), '<br>')}</p>"
                                     "<p>Se você recebeu esta mensagem, os candidatos já recebem os códigos de acesso.</p>",
-                                    cfg["PUBLIC_URL"]), subtype="html")
+                                    cfg["PUBLIC_URL"]))
         s.send_message(msg)
         etapa("Envio", True, f"Mensagem entregue ao servidor para {para}. Confira a caixa de entrada e o spam.")
         return True, etapas
