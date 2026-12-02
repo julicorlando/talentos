@@ -558,3 +558,38 @@ def test_importar_email_imap(app, monkeypatch):
     assert res["criado"] == 2 and res["repetido"] == 1 and res["word"] == 1, res
     assert "certa" not in str(adm.get(f"/api/admin/tarefas/{r['tarefa']}").json)  # senha não é guardada
     assert adm.get("/api/recrutamento/banco?somente_banco=0").json["total"] == 2
+
+
+
+def test_progressao_etapas(app):
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Caixa", "area_id": areas["Caixa / Operador(a)"]}).json
+    a = _candidato(app, "ana@ex.com", "Ana Avança", [areas["Caixa / Operador(a)"]])
+    b = _candidato(app, "bia@ex.com", "Bia Fica", [areas["Caixa / Operador(a)"]])
+    c = _candidato(app, "caio@ex.com", "Caio Encerrado", [areas["Caixa / Operador(a)"]])
+    for cli in (a, b, c):
+        assert cli.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H).status_code == 200
+    lista = {x["nome"]: x["candidatura_id"] for x in adm.get(f"/api/recrutamento/vagas/{v['id']}/candidatos").json["candidatos"]}
+    app.extensions["outbox"].clear()
+    r = adm.put(f"/api/recrutamento/candidaturas/{lista['Ana Avança']}", headers=H, json={"status": "entrevista"}).json
+    assert r["avisado"] and r["etapa_alcancada"] == "entrevista"
+    assert any("entrevista" in m["assunto"].lower() for m in app.extensions["outbox"] if m["para"] == "ana@ex.com")
+    adm.put(f"/api/recrutamento/candidaturas/{lista['Bia Fica']}", headers=H, json={"status": "em_analise"})
+    adm.put(f"/api/recrutamento/candidaturas/{lista['Bia Fica']}", headers=H, json={"status": "reprovada"})
+    email_bia = [m for m in app.extensions["outbox"] if m["para"] == "bia@ex.com"][-1]
+    assert email_bia["assunto"].startswith("Processo seletivo")
+    cb = b.get("/api/candidato/candidaturas").json[0]
+    assert cb["status"] == "reprovada" and cb["etapa_alcancada"] == "em_analise" and "em_analise" in cb["historico"]
+    # encerrar vaga encerra o processo de quem ainda está em andamento (Ana e Caio)
+    adm.put(f"/api/recrutamento/vagas/{v['id']}", headers=H, json={"status": "encerrada", "encerrar_candidatos": True})
+    assert c.get("/api/candidato/candidaturas").json[0]["status"] == "reprovada"
+    assert a.get("/api/candidato/candidaturas").json[0]["status"] == "reprovada"
+    assert any(m["para"] == "caio@ex.com" and m["assunto"].startswith("Processo seletivo") for m in app.extensions["outbox"])
+    # cadastro pode optar por não entrar no banco
+    cli = app.test_client()
+    r = cli.post("/api/auth/cadastro", headers=H, json={"nome": "Sem Banco", "email": "sb@ex.com", "senha": "senha123",
+                                                         "consentimento": True, "banco_talentos": False})
+    cli.post("/api/auth/verificar", headers=H, json={"desafio": r.json["desafio"], "codigo": ultimo_codigo(app, "sb@ex.com")})
+    assert cli.get("/api/candidato/perfil").json["no_banco"] is False

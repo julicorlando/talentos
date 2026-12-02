@@ -75,6 +75,11 @@ export default function Vaga({ id }) {
           {msg && <div style={{ marginTop: 14 }}><Alerta tipo={msg.tipo}>{msg.texto}{msg.perfil && <> <Link to="/candidato">Completar perfil →</Link></>}</Alerta></div>}
           {!usuario && <p className="small muted" style={{ marginTop: 14 }}>Ainda não tem conta? <Link to={`/cadastro?proximo=/vagas/${id}`}>Cadastre-se grátis</Link>.</p>}
           <Compartilhar vaga={v} />
+          {(!usuario || usuario.role === 'candidato') && <div className="banco-mini">
+            <b>Não é bem essa vaga?</b>
+            <p className="small muted" style={{ margin: '4px 0 10px' }}>{usuario ? 'Seu perfil fica no banco de talentos e as lojas podem encontrar você em outras oportunidades.' : 'Deixe seu currículo no banco de talentos: as lojas consultam sempre que abrem uma vaga.'}</p>
+            <Link to={usuario ? '/candidato' : '/cadastro'} className="btn sec sm">{usuario ? 'Revisar meu perfil' : 'Entrar para o banco de talentos'}</Link>
+          </div>}
         </aside>
       </div>
     </section>

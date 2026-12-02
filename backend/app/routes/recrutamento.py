@@ -15,7 +15,7 @@ from ..analise_cv import extrair_texto
 from ..compactar import compactar_pdf
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
 from ..security import auditar, erro, requer
-from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, revisar_candidato, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
+from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, mudar_etapa, revisar_candidato, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
                         carrega_candidato, formata_candidato, formata_vaga)
 from ..triagem import calcula, norm
 
@@ -144,6 +144,16 @@ def editar_vaga(vid):
         score, _ = calcula(c, areas_do_candidato(c["candidato_id"]), nova)
         x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, c["id"]))
     auditar("vaga_editada", f"vaga:{vid}", ", ".join(k for k in dados if k != "updated_at"))
+    if dados.get("status") == "encerrada" and v["status"] != "encerrada" and (request.get_json(silent=True) or {}).get("encerrar_candidatos"):
+        msgs, n = [], 0
+        for cand in q("""SELECT * FROM candidaturas WHERE vaga_id = ?
+                         AND status IN ('recebida','em_analise','entrevista','proposta')""", (vid,)):
+            m = mudar_etapa(cand, "reprovada")
+            n += 1
+            if m:
+                msgs.append(m)
+        mailer.enviar_lote(msgs)
+        auditar("encerrou_processo", f"vaga:{vid}", f"{n} candidato(s)")
     out = formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True))
     if dados.get("status") == "aberta" and v["status"] != "aberta":  # vaga reaberta
         out["avisos_enviados"] = avisos.disparar(vid)
@@ -225,14 +235,17 @@ def atualizar_candidatura(cid):
     if status not in dict(STATUS_CANDIDATURA):
         return erro("Status inválido.")
     obs = str(d.get("observacao", c["observacao"]) or "")[:2000]
-    x("UPDATE candidaturas SET status = ?, observacao = ?, updated_at = ? WHERE id = ?", (status, obs, agora(), cid))
+    x("UPDATE candidaturas SET observacao = ? WHERE id = ?", (obs, cid))
+    avisado = False
     if status != c["status"]:
+        msg = mudar_etapa(c, status, notificar=d.get("notificar", True))
+        if msg:
+            mailer.enviar_lote([msg])
+            avisado = True
         auditar("status_candidatura", f"candidato:{c['candidato_id']}", f"vaga {c['vaga_id']}: {status}")
-        if d.get("notificar") and status in ("entrevista", "aprovada", "reprovada", "em_analise"):
-            u = q("SELECT nome, email FROM users WHERE id = ?", (c["candidato_id"],), one=True)
-            v = q("SELECT titulo FROM vagas WHERE id = ?", (c["vaga_id"],), one=True)
-            mailer.enviar_status_candidatura(u["email"], u["nome"], v["titulo"], STATUS_LABEL[status])
-    return jsonify({"ok": True, "status": status, "status_label": STATUS_LABEL[status]})
+    atual = q("SELECT status, etapa_alcancada FROM candidaturas WHERE id = ?", (cid,), one=True)
+    return jsonify({"ok": True, "status": status, "status_label": STATUS_LABEL[status], "avisado": avisado,
+                    "etapa_alcancada": atual["etapa_alcancada"]})
 
 
 # ------------------------------------------------------------------ banco de talentos

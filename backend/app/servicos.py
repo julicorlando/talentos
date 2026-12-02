@@ -184,3 +184,30 @@ def revisar_candidato(uid):
     mudancas = {k: {"antes": antes[k], "depois": depois[k]} for k in antes if antes[k] != depois[k]}
     return {"id": uid, "nome": depois["nome"], "status": "atualizado" if mudancas else "sem_mudanca",
             "importado": importado, "mudancas": mudancas}
+
+
+def mudar_etapa(cand, novo_status, notificar=True):
+    """Muda a etapa de uma candidatura, registra no histórico e prepara o e-mail automático.
+    Devolve a mensagem de e-mail (ou None) para envio em lote."""
+    from .db import ETAPAS, agora, x
+    from . import mailer
+    if novo_status == cand["status"]:
+        return None
+    alcancada = cand.get("etapa_alcancada") or "recebida"
+    if novo_status in ETAPAS and ETAPAS.index(novo_status) > ETAPAS.index(alcancada if alcancada in ETAPAS else "recebida"):
+        alcancada = novo_status
+    if novo_status in ETAPAS and ETAPAS.index(novo_status) < ETAPAS.index(alcancada):
+        alcancada = novo_status  # voltou uma etapa
+    x("UPDATE candidaturas SET status = ?, etapa_alcancada = ?, updated_at = ? WHERE id = ?",
+      (novo_status, alcancada, agora(), cand["id"]))
+    x("INSERT INTO candidatura_historico (candidatura_id, status, created_at) VALUES (?,?,?)", (cand["id"], novo_status, agora()))
+    if not notificar or novo_status in ("recebida", "desistiu"):
+        return None
+    u = q("""SELECT u.nome, u.email, cd.no_banco FROM users u JOIN candidatos cd ON cd.user_id = u.id
+             WHERE u.id = ?""", (cand["candidato_id"],), one=True)
+    if not u or u["email"].endswith(".invalid"):
+        return None
+    v = q("SELECT v.titulo, v.confidencial, l.nome AS loja FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id WHERE v.id = ?",
+          (cand["vaga_id"],), one=True)
+    loja = "Shopping Carpina" if v["confidencial"] or not v["loja"] else v["loja"]
+    return mailer.montar_progresso(u["email"], u["nome"], v["titulo"], loja, novo_status, alcancada, bool(u["no_banco"]))

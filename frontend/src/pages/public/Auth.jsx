@@ -139,7 +139,7 @@ export function Entrar() {
 
 export function Cadastro() {
   const concluir = useConcluir()
-  const [f, setF] = useState({ nome: '', email: '', senha: '', senha2: '', consentimento: false })
+  const [f, setF] = useState({ nome: '', email: '', senha: '', senha2: '', consentimento: false, banco_talentos: true })
   const [desafio, setDesafio] = useState(null)
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -162,6 +162,8 @@ export function Cadastro() {
             <Campo label="Senha" ajuda="Mínimo 8 caracteres, letras e números."><input className="input" type="password" required autoComplete="new-password" value={f.senha} onChange={set('senha')} /></Campo>
             <Campo label="Confirmar senha"><input className="input" type="password" required autoComplete="new-password" value={f.senha2} onChange={set('senha2')} /></Campo>
           </div>
+          <label className="check"><input type="checkbox" checked={f.banco_talentos} onChange={set('banco_talentos')} />
+            <span><b>Quero entrar no banco de talentos</b>: as lojas podem me encontrar mesmo sem eu me candidatar a uma vaga específica.</span></label>
           <label className="check"><input type="checkbox" checked={f.consentimento} onChange={set('consentimento')} />
             <span>Autorizo o Shopping Carpina e suas lojas a tratar meus dados para fins de recrutamento, conforme a <a href="/privacidade" target="_blank" rel="noreferrer">política de privacidade</a> (LGPD).</span></label>
           <Alerta>{erro}</Alerta>

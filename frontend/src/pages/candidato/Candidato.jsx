@@ -141,6 +141,23 @@ function Perfil() {
   )
 }
 
+const ETAPAS = [['recebida', 'Inscrição'], ['em_analise', 'Análise do currículo'], ['entrevista', 'Entrevista'], ['proposta', 'Proposta'], ['aprovada', 'Contratação']]
+
+function BarraEtapas({ c }) {
+  const encerrada = c.status === 'reprovada' || c.status === 'desistiu'
+  const idx = Math.max(0, ETAPAS.findIndex(([e]) => e === (c.etapa_alcancada || 'recebida')))
+  return (
+    <ol className={'etapas' + (encerrada ? ' encerrada' : '') + (c.status === 'aprovada' ? ' sucesso' : '')}>
+      {ETAPAS.map(([e, nome], i) => (
+        <li key={e} className={i < idx ? 'feita' : i === idx ? 'atual' : ''}>
+          <span className="bolinha">{i < idx || c.status === 'aprovada' ? '✓' : i + 1}</span>
+          <span className="nome">{nome}</span>
+          {c.historico?.[e] && i <= idx && <span className="data">{dataBR(c.historico[e])}</span>}
+        </li>))}
+    </ol>
+  )
+}
+
 function Candidaturas() {
   const toast = useToast()
   const { dados, carregando, recarregar } = useDados(() => api.get('/candidato/candidaturas'))
@@ -148,22 +165,24 @@ function Candidaturas() {
   return (
     <>
       <div className="cabecalho"><h1>Minhas candidaturas</h1><span className="spacer" /><Link to="/vagas" className="btn sec">Ver vagas abertas</Link></div>
-      {dados.length === 0 ? <Vazio>Você ainda não se candidatou a nenhuma vaga.</Vazio> : (
-        <div className="cartao tabela-wrap">
-          <table className="tabela">
-            <thead><tr><th>Vaga</th><th>Loja</th><th>Enviada em</th><th>Situação</th><th /></tr></thead>
-            <tbody>{dados.map((c) => (
-              <tr key={c.id}>
-                <td><Link to={`/vagas/${c.vaga_id}`}><b>{c.titulo}</b></Link>{c.vaga_status === 'encerrada' && <div className="small muted">Vaga encerrada</div>}</td>
-                <td>{c.loja_nome}</td>
-                <td>{dataBR(c.created_at)}</td>
-                <td><Status valor={c.status} label={c.status_label} /></td>
-                <td>{!['desistiu', 'reprovada', 'aprovada'].includes(c.status) && (
-                  <button className="btn ghost sm" onClick={async () => { await api.post(`/candidato/candidaturas/${c.id}/desistir`); toast('Candidatura retirada.'); recarregar() }}>Desistir</button>)}</td>
-              </tr>))}</tbody>
-          </table>
-        </div>
-      )}
+      {dados.length === 0 ? <Vazio>Você ainda não se candidatou a nenhuma vaga. Seu perfil já está no banco de talentos — as lojas podem encontrar você.</Vazio> : dados.map((c) => (
+        <div key={c.id} className="cartao candidatura">
+          <div className="row" style={{ alignItems: 'flex-start' }}>
+            <div style={{ flex: 1 }}>
+              <Link to={`/vagas/${c.vaga_id}`}><h3 style={{ margin: 0 }}>{c.titulo}</h3></Link>
+              <div className="muted small">{c.loja_nome} · inscrição em {dataBR(c.created_at)}</div>
+            </div>
+            <Status valor={c.status} label={c.status_label} />
+          </div>
+          <BarraEtapas c={c} />
+          {c.status === 'reprovada' && <div className="alerta info" style={{ marginTop: 4 }}>
+            Obrigado por participar! Desta vez o processo seguiu com outros perfis. <b>Seu currículo continua no banco de talentos</b> e será considerado nas próximas oportunidades.</div>}
+          {c.status === 'aprovada' && <div className="alerta ok" style={{ marginTop: 4 }}>Parabéns! Você foi selecionado(a). A equipe entrará em contato com as orientações.</div>}
+          {c.status === 'desistiu' && <p className="small muted" style={{ margin: 0 }}>Você retirou esta candidatura.</p>}
+          {!['desistiu', 'reprovada', 'aprovada'].includes(c.status) && (
+            <div className="row" style={{ marginTop: 4 }}><span className="small muted">Você recebe um e-mail a cada mudança de etapa.</span><span className="spacer" />
+              <button className="btn ghost sm" onClick={async () => { await api.post(`/candidato/candidaturas/${c.id}/desistir`); toast('Candidatura retirada.'); recarregar() }}>Desistir da vaga</button></div>)}
+        </div>))}
     </>
   )
 }

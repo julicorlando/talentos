@@ -130,7 +130,7 @@ def remover_cv():
 @bp.get("/candidaturas")
 @requer("candidato")
 def minhas_candidaturas():
-    rows = q("""SELECT c.id, c.status, c.created_at, c.updated_at, v.id AS vaga_id, v.titulo, v.status AS vaga_status,
+    rows = q("""SELECT c.id, c.status, c.etapa_alcancada, c.created_at, c.updated_at, v.id AS vaga_id, v.titulo, v.status AS vaga_status,
                        v.confidencial, l.nome AS loja_nome
                 FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id LEFT JOIN lojas l ON l.id = v.loja_id
                 WHERE c.candidato_id = ? ORDER BY c.created_at DESC""", (g.user["id"],))
@@ -138,6 +138,9 @@ def minhas_candidaturas():
         r["status_label"] = STATUS_LABEL.get(r["status"], r["status"])
         if r["confidencial"]:
             r["loja_nome"] = "Confidencial"
+        r["historico"] = {h["status"]: h["created_at"] for h in
+                          q("SELECT status, MIN(created_at) AS created_at FROM candidatura_historico WHERE candidatura_id = ? GROUP BY status", (r["id"],))}
+        r["historico"].setdefault("recebida", r["created_at"])
     return jsonify(rows)
 
 

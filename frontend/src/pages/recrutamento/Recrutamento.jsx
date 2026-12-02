@@ -14,7 +14,7 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
   const { opcoes, usuario } = useAuth()
   const admin = usuario.role === 'admin'
   const { dados: lojas } = useDados(() => (admin ? api.get('/admin/lojas') : Promise.resolve([])))
-  const [f, setF] = useState(vaga ? { ...VAZIA, ...vaga, loja_id: vaga.loja_id || '', area_id: vaga.area_id || '' } : VAZIA)
+  const [f, setF] = useState(vaga ? { ...VAZIA, ...vaga, loja_id: vaga.loja_id || '', area_id: vaga.area_id || '', encerrar_candidatos: true } : VAZIA)
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
@@ -48,6 +48,9 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
         <Campo label="Inscrições até (opcional)"><input className="input" type="date" value={(f.encerra_em || '').slice(0, 10)} onChange={set('encerra_em')} /></Campo>
         <Campo label="Situação"><select className="input" value={f.status} onChange={set('status')}>
           <option value="aberta">Aberta</option><option value="pausada">Pausada</option><option value="encerrada">Encerrada</option></select></Campo>
+        {vaga && vaga.status !== 'encerrada' && f.status === 'encerrada' && <label className="check span-2" style={{ background: '#fff8dc', padding: '10px 12px', borderRadius: 4 }}>
+          <input type="checkbox" checked={!!f.encerrar_candidatos} onChange={set('encerrar_candidatos')} />
+          <span>Encerrar o processo dos candidatos que ainda estão em andamento e enviar a eles a <b>mensagem de agradecimento</b> (eles continuam no banco de talentos).</span></label>}
         <Campo label="Descrição" className="span-2"><textarea className="input" value={f.descricao} onChange={set('descricao')} /></Campo>
         <Campo label="Requisitos" className="span-2"><textarea className="input" value={f.requisitos} onChange={set('requisitos')} /></Campo>
         <Campo label="Benefícios" className="span-2"><textarea className="input" style={{ minHeight: 70 }} value={f.beneficios} onChange={set('beneficios')} /></Campo>
@@ -119,11 +122,11 @@ export function VagaCandidatos({ id, base }) {
   const lista = filtro ? candidatos.filter((c) => c.status === filtro) : candidatos
   const podeEditar = usuario.role === 'admin' || usuario.pode_publicar
 
+  const PROXIMA = { recebida: 'em_analise', em_analise: 'entrevista', entrevista: 'proposta', proposta: 'aprovada' }
   const mudarStatus = async (c, status) => {
-    const notificar = ['entrevista', 'aprovada', 'reprovada'].includes(status)
-    const r = await api.put(`/recrutamento/candidaturas/${c.candidatura_id}`, { status, notificar })
+    const r = await api.put(`/recrutamento/candidaturas/${c.candidatura_id}`, { status })
     setDados((d) => ({ ...d, candidatos: d.candidatos.map((x) => (x.candidatura_id === c.candidatura_id ? { ...x, status: r.status, status_label: r.status_label } : x)) }))
-    toast(notificar ? 'Situação atualizada e candidato avisado por e-mail.' : 'Situação atualizada.')
+    toast(r.avisado ? `${c.nome.split(' ')[0]}: ${r.status_label}. Candidato avisado por e-mail.` : 'Etapa atualizada.')
   }
 
   return (
@@ -149,11 +152,13 @@ export function VagaCandidatos({ id, base }) {
           })}
         </div>
       </div>
+      <Alerta tipo="info">Cada mudança de etapa (<b>Análise → Entrevista → Proposta → Contratação</b>) envia um e-mail automático ao candidato e atualiza a barra de progresso dele. Ao <b>encerrar</b>, ele recebe um agradecimento e continua no banco de talentos.</Alerta>
+      <div style={{ height: 10 }} />
       <Alerta tipo="info">Os candidatos estão ordenados pela <b>aderência</b> calculada na triagem automática (área, palavras-chave, escolaridade, turno, localização e disponibilidade). Passe o mouse sobre a nota para ver os critérios atendidos.</Alerta>
       {lista.length === 0 ? <div style={{ marginTop: 16 }}><Vazio>Nenhuma candidatura {filtro ? 'nesta situação' : 'ainda'}.</Vazio></div> : (
         <div className="cartao tabela-wrap" style={{ marginTop: 16 }}>
           <table className="tabela">
-            <thead><tr><th>Aderência</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Situação</th></tr></thead>
+            <thead><tr><th>Aderência</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Etapa do processo</th></tr></thead>
             <tbody>{lista.map((c) => (
               <tr key={c.candidatura_id} className="clicavel" onClick={() => setAberto(c.id)}>
                 <td><Score valor={c.score} motivos={c.motivos} /></td>
@@ -162,9 +167,13 @@ export function VagaCandidatos({ id, base }) {
                 <td>{c.escolaridade_label}</td>
                 <td>{c.tem_cv ? <a href={`/api/recrutamento/candidatos/${c.id}/cv`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a> : '—'}</td>
                 <td onClick={(e) => e.stopPropagation()}>
-                  <select className="input" style={{ padding: '6px 8px', minWidth: 150 }} value={c.status} onChange={(e) => mudarStatus(c, e.target.value)} aria-label="Situação">
-                    {opcoes?.status_candidatura.map((s) => <option key={s.valor} value={s.valor}>{s.label}</option>)}
-                  </select>
+                  <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                    <select className="input" style={{ padding: '6px 8px', minWidth: 170 }} value={c.status} onChange={(e) => mudarStatus(c, e.target.value)} aria-label="Etapa">
+                      {opcoes?.status_candidatura.map((s) => <option key={s.valor} value={s.valor}>{s.label}</option>)}
+                    </select>
+                    {PROXIMA[c.status] && <button className="btn sm" title={`Avançar para ${opcoes?.status_candidatura.find((s) => s.valor === PROXIMA[c.status])?.label}`} onClick={() => mudarStatus(c, PROXIMA[c.status])}>Avançar ›</button>}
+                    {PROXIMA[c.status] && <button className="btn ghost sm" title="Não seguir no processo (envia agradecimento)" onClick={() => mudarStatus(c, 'reprovada')}>Encerrar</button>}
+                  </div>
                 </td>
               </tr>))}</tbody>
           </table>

@@ -63,7 +63,8 @@ def cadastro():
     now = agora()
     uid = x("INSERT INTO users (email, nome, senha_hash, role, created_at) VALUES (?,?,?,?,?)",
             (email, nome, hash_senha(senha), "candidato", now))
-    x("INSERT INTO candidatos (user_id, consentimento_em, updated_at) VALUES (?,?,?)", (uid, now, now))
+    x("INSERT INTO candidatos (user_id, consentimento_em, updated_at, no_banco) VALUES (?,?,?,?)",
+      (uid, now, now, 0 if d.get("banco_talentos") is False else 1))
     user = q("SELECT * FROM users WHERE id = ?", (uid,), one=True)
     return jsonify(_desafio(user, "verificar"))
 

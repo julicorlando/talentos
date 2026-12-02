@@ -120,6 +120,74 @@ def enviar_boas_vindas_equipe(para, nome, senha_temp, perfil):
     enviar(para, "Seu acesso ao Banco de Talentos Shopping Carpina", "Acesso liberado", corpo, texto)
 
 
+ETAPAS_EMAIL = [("recebida", "Inscrição"), ("em_analise", "Análise"), ("entrevista", "Entrevista"),
+                ("proposta", "Proposta"), ("aprovada", "Contratação")]
+MSG_ETAPA = {
+    "em_analise": ("Seu currículo está em análise", "Seu currículo está sendo analisado pela equipe responsável pela vaga. "
+                   "Assim que houver novidade, avisamos por aqui."),
+    "entrevista": ("Você avançou para a entrevista! 🎉", "Parabéns! Você passou para a etapa de <b>entrevista</b>. "
+                   "A equipe vai entrar em contato pelo telefone ou e-mail do seu cadastro para combinar data e horário."),
+    "proposta": ("Você chegou à etapa de proposta!", "Ótima notícia: você está na etapa de <b>proposta</b>. "
+                 "Em breve a equipe entra em contato com os detalhes."),
+    "aprovada": ("Parabéns, você foi selecionado(a)!", "Temos o prazer de informar que você foi <b>selecionado(a)</b> para a vaga. "
+                 "A equipe entrará em contato com as orientações para a contratação."),
+}
+
+
+def _barra_etapas(atual, alcancada, encerrada):
+    ordem = [e for e, _ in ETAPAS_EMAIL]
+    idx = ordem.index(alcancada) if alcancada in ordem else 0
+    celulas = []
+    for i, (cod, nome) in enumerate(ETAPAS_EMAIL):
+        feito = i <= idx
+        cor = ("#9aa3b5" if encerrada else TEAL) if feito else "#e4e8ee"
+        texto = "#ffffff" if feito else "#8a93a6"
+        celulas.append(f'<td style="background:{cor};color:{texto};font-size:11px;font-weight:bold;text-align:center;'
+                       f'padding:7px 2px;border-right:2px solid #fff">{nome}</td>')
+    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr>{"".join(celulas)}</tr></table>'
+
+
+def montar_progresso(para, nome, vaga, loja, status, alcancada, no_banco):
+    """E-mail automático de mudança de etapa (avanço ou encerramento). Devolve (para, assunto, html, texto)."""
+    url = current_app.config["PUBLIC_URL"]
+    primeiro = (nome or "").split(" ")[0]
+    if status == "reprovada":
+        titulo = "Obrigado por participar do nosso processo seletivo"
+        banco = ("Seu currículo <b>continua no nosso Banco de Talentos</b> e será considerado nas próximas oportunidades "
+                 "compatíveis com o seu perfil — você recebe um aviso por e-mail quando abrirmos novas vagas."
+                 if no_banco else
+                 f'Se quiser ser lembrado(a) nas próximas oportunidades, ative a opção <b>banco de talentos</b> no seu '
+                 f'<a href="{url}/candidato" style="color:{TEAL}">perfil</a>.')
+        msg = (f"Agradecemos muito o seu interesse na vaga de <b>{vaga}</b> ({loja}) e o tempo dedicado ao processo. "
+               f"Desta vez seguimos com outros perfis, mas isso não diminui o seu potencial.</p><p>{banco}")
+        assunto = f"Processo seletivo — {vaga}"
+    else:
+        titulo, msg = MSG_ETAPA[status]
+        assunto = f"{titulo.replace(' 🎉', '')} — {vaga}"
+    corpo = (f"<p>Olá, {primeiro}!</p><p>{msg}</p>"
+             f"{_barra_etapas(status, alcancada, status == 'reprovada')}"
+             f'<p style="font-size:13px;color:#5b6478">Vaga: <b>{vaga}</b> · {loja}</p>'
+             f'<p><a href="{url}/candidato/candidaturas" style="display:inline-block;background:{TEAL};color:#fff;'
+             f'padding:10px 18px;border-radius:4px;text-decoration:none;font-weight:bold">Acompanhar minhas candidaturas</a></p>')
+    texto = f"{titulo}\nVaga: {vaga} ({loja})\nAcompanhe: {url}/candidato/candidaturas"
+    return (para, assunto, _layout(titulo.replace(" 🎉", ""), corpo, url), texto)
+
+
+def enviar_lote(mensagens):
+    """Envia uma lista de (para, assunto, html, texto) em segundo plano."""
+    cfg = dict(current_app.config)
+    if cfg.get("TESTING"):
+        current_app.extensions.setdefault("outbox", []).extend({"para": m[0], "assunto": m[1], "texto": m[3]} for m in mensagens)
+        return
+
+    def _lote():
+        import time
+        for m in mensagens:
+            _enviar_sync(cfg, *m)
+            time.sleep(1.5)
+    threading.Thread(target=_lote, daemon=True).start()
+
+
 def enviar_status_candidatura(para, nome, vaga, status_label):
     url = current_app.config["PUBLIC_URL"]
     corpo = f"""<p>Olá, {nome.split(' ')[0]}!</p><p>Sua candidatura para <b>{vaga}</b> foi atualizada:</p>

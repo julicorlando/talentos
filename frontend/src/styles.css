@@ -359,3 +359,25 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .alcance-dias { flex: 1; min-width: 220px; height: 64px; display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; align-items: end; position: relative; padding-bottom: 16px; }
 .alcance-dias i { display: block; background: var(--g-teal); border-radius: 2px 2px 0 0; min-height: 3px; }
 .alcance-dias small { position: absolute; bottom: 0; right: 0; font-size: .7rem; color: var(--texto-3); }
+
+/* progressão do processo seletivo (estilo funil de etapas) */
+.status.proposta { background: #fde6dd; color: #8f2808; }
+.candidatura h3 { font-size: 1.15rem; }
+.etapas { list-style: none; margin: 22px 0 14px; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); counter-reset: e; }
+.etapas li { position: relative; text-align: center; font-size: .82rem; color: var(--texto-3); padding-top: 34px; }
+.etapas li::before { content: ""; position: absolute; top: 13px; left: -50%; right: 50%; height: 4px; background: #e4e8ee; }
+.etapas li:first-child::before { display: none; }
+.etapas li.feita::before, .etapas li.atual::before { background: var(--petroleo); }
+.etapas .bolinha { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: #e4e8ee; color: var(--texto-3); font-family: var(--f-titulo); font-weight: 700; font-size: .85rem; z-index: 1; }
+.etapas li.feita .bolinha { background: var(--petroleo); color: #fff; }
+.etapas li.atual .bolinha { background: var(--amarelo); color: var(--marinho); box-shadow: 0 0 0 5px rgba(234, 188, 0, .25); }
+.etapas li.feita .nome, .etapas li.atual .nome { color: var(--texto); font-weight: 600; }
+.etapas .nome, .etapas .data { display: block; }
+.etapas .data { font-size: .72rem; color: var(--texto-3); margin-top: 2px; }
+.etapas.sucesso li .bolinha, .etapas.sucesso li::before { background: var(--ok) !important; color: #fff !important; box-shadow: none; }
+.etapas.encerrada li.feita .bolinha, .etapas.encerrada li.atual .bolinha, .etapas.encerrada li.feita::before, .etapas.encerrada li.atual::before { background: #9aa3b5; color: #fff; box-shadow: none; }
+@media (max-width: 560px) { .etapas .nome { font-size: .7rem; } .etapas .data { display: none; } }
+.banco-card { background: linear-gradient(180deg, #f3faf9, #fff); border: 2px dashed #b9d9d5; }
+.banco-card::before { background: var(--g-amarelo) !important; }
+.banco-mini { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--borda); }

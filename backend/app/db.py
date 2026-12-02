@@ -18,8 +18,11 @@ ESCOLARIDADE_NIVEL = {k: i for i, (k, _) in enumerate(ESCOLARIDADES)}
 TURNOS = [("manha", "Manhã"), ("tarde", "Tarde"), ("noite", "Noite"), ("integral", "Integral"), ("flexivel", "Flexível")]
 TIPOS_CONTRATO = [("clt", "CLT"), ("temporario", "Temporário"), ("estagio", "Estágio"),
                   ("aprendiz", "Jovem Aprendiz"), ("pj", "PJ"), ("freelancer", "Freelancer")]
-STATUS_CANDIDATURA = [("recebida", "Recebida"), ("em_analise", "Em análise"), ("entrevista", "Entrevista"),
-                      ("aprovada", "Aprovada"), ("reprovada", "Não selecionada"), ("desistiu", "Desistiu")]
+STATUS_CANDIDATURA = [("recebida", "Inscrição recebida"), ("em_analise", "Análise do currículo"), ("entrevista", "Entrevista"),
+                      ("proposta", "Proposta"), ("aprovada", "Contratado(a)"), ("reprovada", "Não selecionado(a)"),
+                      ("desistiu", "Desistiu")]
+# Etapas do processo seletivo, na ordem (barra de progresso do candidato)
+ETAPAS = ["recebida", "em_analise", "entrevista", "proposta", "aprovada"]
 
 AREAS_PADRAO = [
     "Vendas / Atendimento", "Caixa / Operador(a)", "Estoque / Logística", "Alimentação / Cozinha",
@@ -136,9 +139,17 @@ CREATE TABLE IF NOT EXISTS candidaturas (
     status TEXT NOT NULL DEFAULT 'recebida',
     score INTEGER NOT NULL DEFAULT 0,
     observacao TEXT DEFAULT '',
+    etapa_alcancada TEXT NOT NULL DEFAULT 'recebida',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (vaga_id, candidato_id)
+);
+
+CREATE TABLE IF NOT EXISTS candidatura_historico (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidatura_id INTEGER NOT NULL REFERENCES candidaturas(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS otp_codes (
@@ -296,6 +307,7 @@ def _migrar(conn):
     novas = {
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
         "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0")],
+        "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'")],
         "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
                        ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER"),
                        ("receber_avisos", "INTEGER NOT NULL DEFAULT 1")],
@@ -315,6 +327,8 @@ def init_db(app):
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     _migrar(conn)
+    conn.execute("""UPDATE candidaturas SET etapa_alcancada = status
+                    WHERE status IN ('em_analise','entrevista','proposta','aprovada') AND etapa_alcancada = 'recebida'""")
     if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:
         conn.executemany("INSERT INTO areas (nome) VALUES (?)", [(a,) for a in AREAS_PADRAO])
     if conn.execute("SELECT COUNT(*) FROM lojas WHERE tipo = 'setor'").fetchone()[0] == 0:

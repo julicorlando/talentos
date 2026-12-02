@@ -44,8 +44,15 @@ export function ListaVagas({ limite }) {
           <SimboloPcD tamanho={18} titulo="Filtrar vagas PcD" />Vagas PcD</button>
       </div>
       {carregando && !dados ? <Carregando /> : lista.length === 0
-        ? <Vazio>Nenhuma vaga aberta {busca || area || pcd ? 'com esses filtros' : 'no momento'}. Cadastre-se no banco de talentos para ser lembrado nas próximas oportunidades.</Vazio>
-        : <div className="vagas">{lista.map((v) => <VagaCard key={v.id} v={v} />)}</div>}
+        ? <Vazio>Nenhuma vaga aberta {busca || area || pcd ? 'com esses filtros' : 'no momento'}. <b>Entre para o banco de talentos</b> e seja avisado nas próximas oportunidades.
+          <div style={{ marginTop: 14 }}><Link to="/cadastro" className="btn">Cadastrar meu currículo</Link></div></Vazio>
+        : <div className="vagas">{lista.map((v) => <VagaCard key={v.id} v={v} />)}
+          {!limite && <Link to="/cadastro" className="vaga-card banco-card">
+            <span className="eyebrow" style={{ fontSize: '.7rem' }}>Banco de talentos</span>
+            <h3>Nenhuma é a vaga que você procura?</h3>
+            <div className="loja">Deixe seu currículo no banco de talentos. As lojas consultam os perfis sempre que abrem uma vaga e você recebe um aviso por e-mail.</div>
+            <span className="btn sm" style={{ alignSelf: 'flex-start' }}>Entrar para o banco de talentos</span>
+          </Link>}</div>}
       {limite && dados?.length > limite && <div className="center" style={{ marginTop: 24 }}><Link to="/vagas" className="btn sec">Ver todas as {dados.length} vagas</Link></div>}
     </>
   )
