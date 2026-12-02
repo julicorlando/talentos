@@ -337,3 +337,54 @@ def analisar(texto: str, nome_arquivo: str = "", setores=None) -> dict:
 
 def nivel(escolaridade):
     return ESCOLARIDADE_NIVEL.get(escolaridade or "", -1)
+
+
+# ----------------------------------------------------------------- é currículo?
+NAO_CV = {
+    "nota fiscal": "nota fiscal", "danfe": "nota fiscal (DANFE)", "chave de acesso": "nota fiscal", "cupom fiscal": "cupom fiscal",
+    "boleto": "boleto", "linha digitavel": "boleto", "codigo de barras": "boleto", "vencimento": "cobrança/boleto",
+    "fatura": "fatura", "extrato": "extrato", "comprovante de pagamento": "comprovante", "comprovante de transferencia": "comprovante",
+    "pix": None, "recibo": "recibo", "pedido de compra": "pedido de compra", "orcamento": "orçamento",
+    "proposta comercial": "proposta comercial", "contrato de": "contrato", "clausula": "contrato", "holerite": "holerite",
+    "contracheque": "contracheque", "declaracao de imposto": "imposto de renda", "ordem de servico": "ordem de serviço",
+    "certificado de conclusao": "certificado", "certificamos que": "certificado", "carga horaria": None,
+    "relatorio": "relatório", "ata de reuniao": "ata", "cardapio": "cardápio", "tabela de precos": "tabela de preços",
+}
+SECOES_CV = ("objetivo", "experiencia", "formacao", "cursos", "idiomas", "habilidades")
+
+
+def avaliar_documento(texto, analise=None):
+    """Classifica o PDF: 'curriculo', 'incerto', 'nao_curriculo' ou 'sem_texto'. Devolve (classe, pontos, motivos)."""
+    tn = norm(texto)
+    if len(tn) < 150:
+        return "sem_texto", 0, ["PDF sem texto (escaneado/imagem) — não dá para avaliar automaticamente"]
+    analise = analise or analisar(texto)
+    pontos, motivos = 0, []
+    if re.search(r"curricul|curriculum|resume\b|vitae", tn[:800]):
+        pontos += 3
+        motivos.append("título de currículo")
+    secoes = [s for s in (analise.get("secoes") or []) if s in SECOES_CV]
+    pontos += min(8, 2 * len(secoes))
+    if secoes:
+        motivos.append("seções: " + ", ".join(secoes))
+    for campo, peso in (("email", 2), ("telefone", 2), ("nome", 1), ("escolaridade", 1)):
+        if analise.get(campo):
+            pontos += peso
+    if (analise.get("anos_experiencia") or 0) > 0:
+        pontos += 1
+    achados = []
+    for termo, rotulo in NAO_CV.items():
+        n = len(re.findall(r"(?<![a-z])" + re.escape(termo) + r"(?![a-z])", tn))
+        if n and rotulo:
+            pontos -= min(3 * n, 8)
+            achados.append(rotulo)
+    if achados:
+        motivos.append("parece " + ", ".join(sorted(set(achados))))
+    if len(tn) > 25000 and len(secoes) < 2:
+        pontos -= 3
+        motivos.append("documento muito longo para um currículo")
+    if pontos >= 5:
+        return "curriculo", pontos, motivos
+    if pontos <= 1:
+        return "nao_curriculo", pontos, motivos or ["sem características de currículo"]
+    return "incerto", pontos, motivos

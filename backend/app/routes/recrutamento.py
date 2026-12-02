@@ -603,6 +603,51 @@ def revisar_curriculos():
     return jsonify({"resumo": resumo, "itens": alterados[:300]})
 
 
+# ------------------------------------------------------------------ limpeza: apagar o que não é currículo
+@bp.post("/limpeza/avaliar")
+@requer("admin")
+def limpeza_avaliar():
+    """Avalia os PDFs importados e lista os que não parecem currículo (nada é apagado aqui)."""
+    from ..analise_cv import avaliar_documento
+    from ..triagem import analise_de
+    itens, ok = [], 0
+    for c in q("""SELECT u.id, u.nome, u.email, cd.cv_texto, cd.cv_analise, cd.cv_nome_original,
+                         (SELECT COUNT(*) FROM candidaturas k WHERE k.candidato_id = u.id) AS candidaturas
+                  FROM users u JOIN candidatos cd ON cd.user_id = u.id
+                  WHERE u.role = 'candidato' AND cd.origem = 'importado'"""):
+        classe, pontos, motivos = avaliar_documento(c["cv_texto"] or "", analise_de(c) or None)
+        if classe == "curriculo":
+            ok += 1
+            continue
+        itens.append({"id": c["id"], "nome": c["nome"], "arquivo": c["cv_nome_original"], "classe": classe,
+                      "pontos": pontos, "motivos": motivos, "candidaturas": c["candidaturas"],
+                      "trecho": " ".join((c["cv_texto"] or "").split())[:180]})
+    ordem = {"nao_curriculo": 0, "incerto": 1, "sem_texto": 2}
+    itens.sort(key=lambda i: (ordem[i["classe"]], i["pontos"]))
+    return jsonify({"curriculos_ok": ok, "itens": itens})
+
+
+@bp.post("/limpeza/apagar")
+@requer("admin")
+def limpeza_apagar():
+    """Apaga definitivamente os registros selecionados — somente perfis importados (nunca contas de candidatos)."""
+    ids = [int(i) for i in (request.get_json(silent=True) or {}).get("ids") or [] if str(i).isdigit()]
+    apagados = 0
+    for uid in ids:
+        c = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ? AND origem = 'importado'", (uid,), one=True)
+        if not c:
+            continue
+        if c["cv_arquivo"]:
+            try:
+                os.remove(caminho_cv(c["cv_arquivo"]))
+            except OSError:
+                pass
+        x("DELETE FROM users WHERE id = ? AND role = 'candidato'", (uid,))
+        apagados += 1
+    auditar("limpeza_nao_curriculos", "banco", f"{apagados} registro(s) apagado(s)")
+    return jsonify({"apagados": apagados})
+
+
 # ------------------------------------------------------------------ disponibilizar currículo para usuários da equipe
 @bp.get("/candidatos/<int:uid>/indicacoes")
 @requer("admin")

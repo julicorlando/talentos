@@ -261,6 +261,7 @@ export function BancoTalentos({ query }) {
   const [pagina, setPagina] = useState(1)
   const [aberto, setAberto] = useState(null)
   const [revisar, setRevisar] = useState(false)
+  const [limpar, setLimpar] = useState(false)
   const fAtrasado = useAtraso(f)
   const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
   const { dados, carregando, erro, recarregar } = useDados(() => api.get('/recrutamento/banco' + qs({ ...fAtrasado, pagina })), [fAtrasado, pagina])
@@ -274,6 +275,7 @@ export function BancoTalentos({ query }) {
     <>
       <div className="cabecalho"><h1>{admin ? 'Candidatos e banco de talentos' : 'Banco de talentos'}</h1><span className="spacer" />
         {admin && <button className="btn" onClick={() => setRevisar(true)}>Revisar currículos</button>}
+        {admin && <button className="btn sec" onClick={() => setLimpar(true)}>Limpar o que não é currículo</button>}
         {podeImportar && <Link to={`${base}/importar`} className="btn sec">Importar PDFs</Link>}
         <a className="btn sec" href={'/api/recrutamento/banco.csv' + qs(f)}>Exportar CSV</a></div>
       <div className="cartao" style={{ marginBottom: 18 }}>
@@ -325,6 +327,7 @@ export function BancoTalentos({ query }) {
         </>
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} onAlterado={recarregar} />}
+      {limpar && <LimparNaoCurriculos onFechar={() => { setLimpar(false); recarregar() }} onAbrir={(id) => setAberto(id)} />}
       {revisar && <RevisarCurriculos onFechar={() => { setRevisar(false); recarregar() }} onAbrir={(id) => { setRevisar(false); setAberto(id); recarregar() }} />}
     </>
   )
@@ -643,5 +646,63 @@ export function AlcanceVaga({ id }) {
         : <p className="small muted" style={{ margin: '12px 0 0' }}>Ninguém abriu a vaga ainda. Use o botão <b>Compartilhar</b> para divulgar: cada rede é identificada aqui.</p>}
       <p className="small muted" style={{ margin: '12px 0 0' }}>Cada pessoa conta uma vez por dia. Acessos da equipe logada e de robôs não entram na conta.</p>
     </div>
+  )
+}
+
+// ------------------------------------------------------------------ limpeza: avaliar e apagar o que não é currículo
+const CLASSE = { nao_curriculo: ['Não é currículo', 'laranja'], incerto: ['Incerto', 'amarelo'], sem_texto: ['Sem texto (escaneado)', ''] }
+
+export function LimparNaoCurriculos({ onFechar, onAbrir }) {
+  const toast = useToast()
+  const [res, setRes] = useState(null)
+  const [sel, setSel] = useState([])
+  const [etapa, setEtapa] = useState('inicio') // inicio | lista | confirmar | fim
+  const [ocupado, setOcupado] = useState(false)
+  const [apagados, setApagados] = useState(0)
+  const avaliar = async () => {
+    setOcupado(true)
+    try {
+      const r = await api.post('/recrutamento/limpeza/avaliar')
+      setRes(r); setSel(r.itens.filter((i) => i.classe === 'nao_curriculo').map((i) => i.id)); setEtapa('lista')
+    } finally { setOcupado(false) }
+  }
+  const apagar = async () => {
+    setOcupado(true)
+    try { const r = await api.post('/recrutamento/limpeza/apagar', { ids: sel }); setApagados(r.apagados); setEtapa('fim'); toast(`${r.apagados} registro(s) apagado(s).`) }
+    finally { setOcupado(false) }
+  }
+  const alterna = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
+  return (
+    <Modal titulo="Limpar o que não é currículo" onFechar={onFechar} largura={940} rodape={<>
+      <button className="btn sec" onClick={onFechar}>{etapa === 'fim' ? 'Concluir' : 'Cancelar'}</button>
+      {etapa === 'inicio' && <button className="btn" disabled={ocupado} onClick={avaliar}>{ocupado ? 'Avaliando…' : 'Avaliar arquivos'}</button>}
+      {etapa === 'lista' && <button className="btn perigo" disabled={!sel.length} onClick={() => setEtapa('confirmar')}>Apagar {sel.length} selecionado(s)</button>}
+      {etapa === 'confirmar' && <><button className="btn sec" onClick={() => setEtapa('lista')}>Voltar</button>
+        <button className="btn perigo" disabled={ocupado} onClick={apagar}>{ocupado ? 'Apagando…' : `Sim, apagar ${sel.length} definitivamente`}</button></>}
+    </>}>
+      {etapa === 'inicio' && <>
+        <p style={{ margin: 0 }}>O sistema lê todos os PDFs <b>importados</b> (pela tela de importação, ZIP ou busca no e-mail) e identifica o que <b>não é currículo</b>: boletos, notas fiscais, comprovantes, contratos, certificados, relatórios etc. Primeiro você vê a lista com o motivo de cada um; nada é apagado sem a sua confirmação.</p>
+        <Alerta tipo="info">Contas criadas pelos próprios candidatos nunca entram nesta limpeza.</Alerta>
+      </>}
+      {etapa === 'lista' && res && <>
+        <p style={{ margin: 0 }}><b>{res.curriculos_ok}</b> arquivo(s) reconhecido(s) como currículo e mantido(s). <b>{res.itens.length}</b> para sua decisão — os marcados como <b>não é currículo</b> já vêm selecionados; os <b>incertos</b> e <b>escaneados</b> ficam desmarcados para você conferir.</p>
+        {res.itens.length === 0 ? <Vazio>Tudo certo: todos os arquivos importados parecem currículos.</Vazio> : (
+          <div className="tabela-wrap" style={{ maxHeight: 440, overflowY: 'auto' }}>
+            <table className="tabela"><thead><tr><th style={{ width: 36 }}>
+              <input type="checkbox" aria-label="Selecionar todos" checked={sel.length === res.itens.length} onChange={(e) => setSel(e.target.checked ? res.itens.map((i) => i.id) : [])} /></th>
+              <th>Arquivo</th><th>Avaliação</th><th>Trecho do conteúdo</th><th /></tr></thead>
+              <tbody>{res.itens.map((i) => (
+                <tr key={i.id}>
+                  <td><input type="checkbox" checked={sel.includes(i.id)} onChange={() => alterna(i.id)} aria-label={`Selecionar ${i.arquivo}`} /></td>
+                  <td><b className="small">{i.arquivo}</b><div className="small muted">{i.nome}{i.candidaturas ? ` · ${i.candidaturas} candidatura(s)` : ''}</div></td>
+                  <td><span className={'tag ' + CLASSE[i.classe][1]}>{CLASSE[i.classe][0]}</span><div className="small muted" style={{ marginTop: 4 }}>{i.motivos.join(' · ')}</div></td>
+                  <td className="small muted" style={{ maxWidth: 300 }}>{i.trecho || '—'}</td>
+                  <td>{onAbrir && <a className="small" href={`/api/recrutamento/candidatos/${i.id}/cv`} target="_blank" rel="noreferrer">Ver PDF</a>}</td>
+                </tr>))}</tbody></table>
+          </div>)}
+      </>}
+      {etapa === 'confirmar' && <Alerta>Você vai apagar <b>definitivamente</b> {sel.length} registro(s) e os PDFs correspondentes. Essa ação não pode ser desfeita.</Alerta>}
+      {etapa === 'fim' && <Alerta tipo="ok">{apagados} registro(s) que não eram currículos foram apagados. A ação ficou registrada na auditoria.</Alerta>}
+    </Modal>
   )
 }

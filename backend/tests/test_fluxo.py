@@ -593,3 +593,35 @@ def test_progressao_etapas(app):
                                                          "consentimento": True, "banco_talentos": False})
     cli.post("/api/auth/verificar", headers=H, json={"desafio": r.json["desafio"], "codigo": ultimo_codigo(app, "sb@ex.com")})
     assert cli.get("/api/candidato/perfil").json["no_banco"] is False
+
+
+def test_limpeza_nao_curriculos(app):
+    import io
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    imp = lambda pdf, nome: adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                                     data={"arquivo": (io.BytesIO(pdf), nome)}).json
+    cv = imp(pdf_cv(CV), "cv.pdf")
+    boleto = imp(pdf_cv("""BANCO DO BRASIL - BOLETO DE PAGAMENTO
+Beneficiario: Loja Exemplo LTDA CNPJ 12.345.678/0001-90
+Vencimento: 10/12/2026 Valor do documento: R$ 350,00
+Linha digitavel: 00190.00009 01234.567890 12345.678901 1 99990000035000
+Pagador: Fulano de Tal - Rua A, 10 - Carpina/PE
+Instrucoes: nao receber apos o vencimento. Codigo de barras abaixo."""), "boleto.pdf")
+    nota = imp(pdf_cv("""DANFE - Documento Auxiliar da Nota Fiscal Eletronica
+Chave de acesso 2612 1234 5678 9000 0190 5500 1000 0012 3410 0001 2345
+Nota fiscal numero 12345 serie 1 - Natureza da operacao: venda de mercadoria
+Destinatario: Shopping Carpina CNPJ 00.000.000/0001-00 Valor total R$ 1.200,00
+Produtos: lampada led 20 unidades, cabo eletrico 100 metros, disjuntor 10 unidades"""), "nf.pdf")
+    proprio = _candidato(app, "dono@ex.com", "Conta Própria", [])
+    r = adm.post("/api/recrutamento/limpeza/avaliar", headers=H).json
+    suspeitos = {i["id"]: i for i in r["itens"]}
+    assert r["curriculos_ok"] == 1 and cv["candidato_id"] not in suspeitos
+    assert suspeitos[boleto["candidato_id"]]["classe"] == "nao_curriculo"
+    assert suspeitos[nota["candidato_id"]]["classe"] == "nao_curriculo"
+    eu = proprio.get("/api/candidato/perfil").json["id"]
+    r = adm.post("/api/recrutamento/limpeza/apagar", headers=H,
+                 json={"ids": [boleto["candidato_id"], nota["candidato_id"], eu]}).json
+    assert r["apagados"] == 2  # a conta do candidato nunca é apagada por aqui
+    assert proprio.get("/api/candidato/perfil").status_code == 200
+    assert adm.get("/api/recrutamento/banco?somente_banco=0").json["total"] == 2
