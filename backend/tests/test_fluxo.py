@@ -625,3 +625,16 @@ Produtos: lampada led 20 unidades, cabo eletrico 100 metros, disjuntor 10 unidad
     assert r["apagados"] == 2  # a conta do candidato nunca é apagada por aqui
     assert proprio.get("/api/candidato/perfil").status_code == 200
     assert adm.get("/api/recrutamento/banco?somente_banco=0").json["total"] == 2
+
+
+def test_tarefa_interrompida_nao_bloqueia(app):
+    from app.db import connect
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    con = connect(app.config["DATABASE_PATH"])
+    con.execute("INSERT INTO tarefas (tipo, status, created_at, updated_at) VALUES ('compactar','executando','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
+    con.commit(); con.close()
+    assert adm.get("/api/admin/armazenamento").json["ultima"]["status"] == "interrompida"
+    r = adm.post("/api/admin/armazenamento/compactar", headers=H)
+    assert r.status_code == 200 and not r.json.get("ja_em_andamento")
+    _espera_tarefa(adm, r.json["tarefa"])

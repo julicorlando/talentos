@@ -327,6 +327,9 @@ def init_db(app):
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     _migrar(conn)
+    # tarefas cortadas por reinício/deploy não podem ficar "em andamento" para sempre
+    conn.execute("UPDATE tarefas SET status = 'interrompida', mensagem = mensagem || ' — interrompida (servidor reiniciado)' "
+                 "WHERE status = 'executando' AND replace(replace(updated_at, 'T', ' '), 'Z', '') < datetime('now', '-30 seconds')")
     conn.execute("""UPDATE candidaturas SET etapa_alcancada = status
                     WHERE status IN ('em_analise','entrevista','proposta','aprovada') AND etapa_alcancada = 'recebida'""")
     if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:

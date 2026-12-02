@@ -5,6 +5,7 @@ import string
 from flask import Blueprint, current_app, g, jsonify, request
 
 from .. import avisos, mailer
+from .. import tarefas as tarefas_mod
 from ..db import agora, q, x
 from ..security import auditar, erro, hash_senha, requer
 from ..servicos import caminho_cv
@@ -404,6 +405,9 @@ def armazenamento():
     total, n = _tamanho_pasta(current_app.config["UPLOAD_DIR"])
     banco = os.path.getsize(current_app.config["DATABASE_PATH"])
     ultima = q("SELECT * FROM tarefas WHERE tipo = 'compactar' ORDER BY id DESC LIMIT 1", one=True)
+    if ultima and ultima["status"] == "executando" and not tarefas_mod.em_execucao("compactar"):
+        x("UPDATE tarefas SET status = 'interrompida' WHERE id = ?", (ultima["id"],))
+        ultima["status"] = "interrompida"
     return jsonify({"pdfs": n, "pdfs_bytes": total, "banco_bytes": banco, "ultima": ultima})
 
 
@@ -431,7 +435,7 @@ def _compactar_todos(tid):
                 reduzidos += 1
         except Exception:  # noqa: BLE001
             current_app.logger.exception("Falha ao compactar %s", nome)
-        if i % 5 == 0 or i == len(nomes):
+        if True:  # sinal de vida a cada arquivo
             tarefas.atualizar(tid, progresso=i, resultado={"antes": antes, "depois": depois, "reduzidos": reduzidos},
                               mensagem=f"{i} de {len(nomes)} PDFs")
     from ..db import get_db
@@ -446,8 +450,9 @@ def _compactar_todos(tid):
 @requer("admin")
 def compactar_existentes():
     from .. import tarefas
-    if tarefas.em_execucao("compactar"):
-        return erro("A compactação já está em andamento.")
+    viva = tarefas.em_execucao("compactar")
+    if viva:
+        return jsonify({"tarefa": viva["id"], "ja_em_andamento": True})  # só acompanha a que já está rodando
     tid = tarefas.criar("compactar", mensagem="Compactando os PDFs…")
     tarefas.iniciar(tid, _compactar_todos)
     return jsonify({"tarefa": tid})

@@ -369,6 +369,7 @@ const mb = (b) => (b >= 1024 * 1024 * 1024 ? `${(b / 1024 / 1024 / 1024).toFixed
 function Armazenamento() {
   const { dados, recarregar } = useDados(() => api.get('/admin/armazenamento'))
   const [tid, setTid] = useState(null)
+  useEffect(() => { if (dados?.ultima?.status === 'executando' && !tid) setTid(dados.ultima.id) }, [dados]) // eslint-disable-line react-hooks/exhaustive-deps
   const [erro, setErro] = useState('')
   const t = useTarefa(tid)
   useEffect(() => { if (t && t.status !== 'executando') recarregar() }, [t?.status]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -383,7 +384,7 @@ function Armazenamento() {
       <Alerta>{erro}</Alerta>
       {t && <div style={{ marginTop: 12 }}>
         <Progresso valor={t.total ? Math.round((100 * t.progresso) / t.total) : 0} />
-        <p className="small muted" style={{ margin: '6px 0 0' }}>{t.mensagem}{r?.antes ? ` · ${mb(r.antes)} → ${mb(r.depois)} (economia de ${Math.round(100 - (100 * r.depois) / r.antes)}%)` : ''}</p>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{t.status === 'interrompida' ? 'A compactação foi interrompida (o servidor reiniciou). Clique em "Compactar arquivos existentes" para continuar — os arquivos já reduzidos não são refeitos.' : t.mensagem}{r?.antes ? ` · ${mb(r.antes)} → ${mb(r.depois)} (economia de ${Math.round(100 - (100 * r.depois) / r.antes)}%)` : ''}</p>
       </div>}
     </div>
   )

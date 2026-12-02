@@ -31,8 +31,9 @@ def obter(tid):
 
 
 def em_execucao(tipo):
-    return q("SELECT id FROM tarefas WHERE tipo = ? AND status = 'executando' AND updated_at >= datetime('now', '-10 minutes')",
-             (tipo,), one=True)
+    # considera viva só se deu sinal nos últimos 3 minutos (as tarefas atualizam o progresso a cada arquivo)
+    return q("SELECT id FROM tarefas WHERE tipo = ? AND status = 'executando' "
+             "AND replace(replace(updated_at, 'T', ' '), 'Z', '') >= datetime('now', '-3 minutes')", (tipo,), one=True)
 
 
 def iniciar(tid, funcao, *args):

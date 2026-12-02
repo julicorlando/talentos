@@ -123,7 +123,7 @@ def executar(tid, params, senha):
                     except Exception as e:  # noqa: BLE001
                         current_app.logger.exception("Falha ao importar anexo %s", nome)
                         registra({"status": "erro", "arquivo": nome, "erro": type(e).__name__}, remetente)
-            if n % 5 == 0 or n == len(ids):
+            if True:  # sinal de vida a cada mensagem
                 tarefas.atualizar(tid, progresso=n, resultado=res,
                                   mensagem=f"{n} de {len(ids)} mensagens · {res['criado']} novo(s) no banco")
     finally:
