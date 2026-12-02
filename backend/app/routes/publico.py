@@ -75,7 +75,7 @@ def sair_resumo():
 @bp.post("/dados")
 def dados_titular():
     """LGPD: o titular (importado ou avisado por inatividade) escolhe continuar no banco ou excluir os dados."""
-    from ..lgpd import excluir_candidato
+    from ..lgpd import excluir_candidato, identifica_titular
     from ..security import auditar
     d = request.get_json(silent=True) or {}
     data = le_token(d.get("t") or "", "lgpd")
@@ -91,11 +91,11 @@ def dados_titular():
                         "email": u["email"]})
     if acao == "manter":
         x("UPDATE candidatos SET consentimento_em = ?, retencao_aviso_em = NULL WHERE user_id = ?", (agora(), u["id"]))
-        auditar("titular_manteve_dados", f"candidato:{u['id']}")
+        auditar("titular_manteve_dados", f"candidato:{u['id']}", identifica_titular(u))
         return jsonify({"ok": True, "mensagem": "Obrigado! Seu currículo continua no Banco de Talentos do Shopping Carpina."})
     if acao == "excluir":
+        auditar("titular_excluiu_dados", f"candidato:{u['id']}", identifica_titular(u))
         excluir_candidato(u["id"])
-        auditar("titular_excluiu_dados", f"candidato:{u['id']}", "pelo link do e-mail")
         return jsonify({"ok": True, "excluido": True, "mensagem": "Pronto. Seus dados e seu currículo foram excluídos."})
     return erro("Ação inválida.")
 

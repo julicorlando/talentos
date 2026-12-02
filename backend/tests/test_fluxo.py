@@ -829,6 +829,11 @@ def test_lgpd_importados_e_retencao(app):
     t2 = re.search(r"/dados\?acao=manter&t=(\S+)", aviso["texto"]).group(1)
     assert pub.post("/api/publico/dados", headers=H, json={"t": t2, "acao": "excluir"}).json["excluido"]
     assert adm.get(f"/api/recrutamento/candidatos/{imp['candidato_id']}").status_code == 404
+    dec = adm.get("/api/admin/lgpd").json["decisoes"]
+    acoes = [(d["acao"], d["quem"]) for d in dec]
+    assert ("titular_excluiu_dados", "Jose Carlos da Silva · jo*********@email.com") in acoes
+    assert ("titular_manteve_dados", "Jose Carlos da Silva · jo*********@email.com") in acoes
+    assert any(a == "retencao_excluiu" and q.startswith("Pedro Alves Nunes") for a, q in acoes), acoes
 
 
 def test_entrevistas_prazo_notas(app):

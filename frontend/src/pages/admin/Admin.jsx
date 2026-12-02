@@ -225,7 +225,7 @@ function Areas() {
 }
 
 // ------------------------------------------------------------------ auditoria
-const ACOES = { login: 'Login', limpeza_nao_curriculos: 'Apagou não-currículos', encerrou_processo: 'Encerrou processo da vaga', importar_email: 'Buscou currículos no e-mail', compactou_pdfs: 'Compactou PDFs', revisou_cvs: 'Revisou currículos', config_avisos: 'Configurou avisos', avisos_vaga: 'Enviou avisos da vaga', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
+const ACOES = { login: 'Login', titular_excluiu_dados: 'Titular pediu exclusão', titular_manteve_dados: 'Titular quis continuar', retencao_excluiu: 'Excluído por inatividade', lgpd_aviso_importados: 'Enviou aviso LGPD', config_lgpd: 'Configurou LGPD', backup_manual: 'Fez backup', baixou_backup: 'Baixou backup', mesclou_perfis: 'Juntou perfis duplicados', agendou_entrevista: 'Agendou entrevista', exportou_relatorio: 'Exportou relatório', limpeza_nao_curriculos: 'Apagou não-currículos', encerrou_processo: 'Encerrou processo da vaga', importar_email: 'Buscou currículos no e-mail', compactou_pdfs: 'Compactou PDFs', revisou_cvs: 'Revisou currículos', config_avisos: 'Configurou avisos', avisos_vaga: 'Enviou avisos da vaga', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
   status_candidatura: 'Mudou situação', vaga_criada: 'Criou vaga', vaga_editada: 'Editou vaga', vaga_excluida: 'Excluiu vaga', usuario_criado: 'Criou usuário',
   usuario_editado: 'Editou usuário', usuario_excluido: 'Excluiu usuário', senha_resetada: 'Gerou nova senha', loja_criada: 'Criou loja', loja_editada: 'Editou loja',
   loja_excluida: 'Excluiu loja', candidato_excluido: 'Excluiu candidato', candidato_editado: 'Editou candidato', conta_excluida_pelo_titular: 'Candidato excluiu a conta', trocou_senha: 'Trocou senha' }
@@ -593,6 +593,7 @@ function Lgpd() {
         <button className="btn" disabled={ocupado || !d.importados_pendentes} onClick={async () => { setOcupado(true); try { const r = await api.post('/admin/lgpd/avisar-importados'); setDados(r); toast(`${r.enviados} e-mail(s) enviado(s).`) } finally { setOcupado(false) } }}>
           Enviar agora para {d.importados_pendentes} pendente(s)</button>
       </div>
+      <DecisoesTitulares decisoes={d.decisoes} />
       <div className="cartao">
         <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Tempo de guarda dos dados</h2></div>
         <p className="muted" style={{ marginTop: 0 }}>Perfis <b>sem nenhuma atividade</b> (login, atualização, candidatura ou confirmação) pelo prazo abaixo são <b>excluídos automaticamente</b>, com o currículo. Quem tem e-mail recebe um aviso <b>30 dias antes</b> com o botão “Quero continuar no banco”. Candidatos em processo seletivo ativo nunca são excluídos.</p>
@@ -630,5 +631,31 @@ function Backups() {
               <td><a className="btn sec sm" href={`/api/admin/backups/${b.nome}`}>Baixar</a></td></tr>)}</tbody></table>}
       </div>
     </>
+  )
+}
+
+
+const DECISAO = {
+  titular_excluiu_dados: ['Pediu exclusão', 'laranja'],
+  titular_manteve_dados: ['Quer continuar', 'verde'],
+  retencao_excluiu: ['Excluído por inatividade', 'navy'],
+}
+
+function DecisoesTitulares({ decisoes }) {
+  const [filtro, setFiltro] = useState('')
+  const lista = filtro ? decisoes.filter((x) => x.acao === filtro) : decisoes
+  const n = (a) => decisoes.filter((x) => x.acao === a).length
+  return (
+    <div className="cartao">
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Respostas dos titulares</h2></div>
+      <p className="muted" style={{ marginTop: 0 }}>Quem clicou nos links do e-mail e quem foi excluído por inatividade. Guardamos só o nome e o e-mail mascarado, como comprovação de que o pedido foi atendido (o perfil e o currículo são apagados).</p>
+      <div className="chips" style={{ marginBottom: 10 }}>
+        <button type="button" className={'chip ' + (!filtro ? 'on' : '')} onClick={() => setFiltro('')}>Todas ({decisoes.length})</button>
+        {Object.entries(DECISAO).map(([k, [l]]) => <button key={k} type="button" className={'chip ' + (filtro === k ? 'on' : '')} onClick={() => setFiltro(k)}>{l} ({n(k)})</button>)}
+      </div>
+      {lista.length === 0 ? <Vazio>Nenhuma resposta ainda.</Vazio> :
+        <div className="tabela-wrap"><table className="tabela"><thead><tr><th>Pessoa</th><th>Decisão</th><th>Quando</th></tr></thead>
+          <tbody>{lista.map((x, i) => <tr key={i}><td>{x.quem}</td><td><span className={'tag ' + DECISAO[x.acao][1]}>{DECISAO[x.acao][0]}</span></td><td className="small">{dataHoraBR(x.quando)}</td></tr>)}</tbody></table></div>}
+    </div>
   )
 }

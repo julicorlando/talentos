@@ -54,6 +54,18 @@ def token_titular(uid):
     return gera_token({"typ": "lgpd", "uid": uid}, TOKEN_DIAS * 24 * 60)
 
 
+def mascara_email(email):
+    if not email or email.endswith(".invalid"):
+        return "sem e-mail"
+    usuario, _, dominio = email.partition("@")
+    return f"{usuario[:2]}{'*' * max(3, len(usuario) - 2)}@{dominio}"
+
+
+def identifica_titular(u):
+    """Registro mínimo da decisão do titular (comprovação LGPD): nome e e-mail mascarado."""
+    return f"{u['nome']} · {mascara_email(u['email'])}"
+
+
 def excluir_candidato(uid):
     from .servicos import caminho_cv
     c = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
@@ -146,9 +158,8 @@ def aplicar_retencao():
         x("UPDATE candidatos SET retencao_aviso_em = ? WHERE user_id = ?", (agora(), r["id"]))
     mailer.enviar_lote(msgs)
     for r in s["excluir"]:
+        auditar("retencao_excluiu", f"candidato:{r['id']}", identifica_titular(r))
         excluir_candidato(r["id"])
-    if s["excluir"]:
-        auditar("retencao_lgpd", "banco", f"{len(s['excluir'])} perfil(is) inativo(s) excluído(s)")
     if msgs or s["excluir"]:
         log.info("Retenção LGPD: %s aviso(s), %s exclusão(ões)", len(msgs), len(s["excluir"]))
     return {"avisados": len(msgs), "excluidos": len(s["excluir"])}
@@ -167,5 +178,9 @@ def painel():
         "importados_confirmaram": q("SELECT COUNT(*) n FROM candidatos WHERE origem = 'importado' AND consentimento_em IS NOT NULL",
                                     one=True)["n"],
         "retencao_avisar": len(s["avisar"]), "retencao_excluir": len(s["excluir"]),
+        "decisoes": [{"acao": r["acao"], "quem": r["detalhe"], "quando": r["created_at"]} for r in q(
+            """SELECT acao, detalhe, created_at FROM auditoria
+               WHERE acao IN ('titular_excluiu_dados','titular_manteve_dados','retencao_excluiu')
+               ORDER BY id DESC LIMIT 300""")],
         "proximos": [{"id": r["id"], "nome": r["nome"], "vence": r["vence"]} for r in (s["excluir"] + s["avisar"])[:20]],
     }
