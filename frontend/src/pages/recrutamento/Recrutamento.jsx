@@ -179,6 +179,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
   const toast = useToast()
   const { dados: c, carregando, erro } = useDados(() => api.get(`/recrutamento/candidatos/${id}`), [id])
   const [excluir, setExcluir] = useState(false)
+  const [disponibilizar, setDisponibilizar] = useState(false)
   const wpp = c?.telefone ? 'https://wa.me/55' + c.telefone.replace(/\D/g, '').replace(/^55/, '') : null
   return (
     <Gaveta titulo={c?.nome || 'Candidato'} subtitulo={c ? `${c.cidade || ''}${c.bairro ? ' · ' + c.bairro : ''}` : ''} onFechar={onFechar}
@@ -186,9 +187,13 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
         {c.tem_cv && <a className="btn amarelo sm" href={`/api/recrutamento/candidatos/${id}/cv`} target="_blank" rel="noreferrer">Abrir currículo (PDF)</a>}
         {c.email && !c.email.endsWith('@importado.invalid') && <a className="btn sm" href={`mailto:${c.email}`}>E-mail</a>}
         {wpp && c.whatsapp && <a className="btn sm" href={wpp} target="_blank" rel="noreferrer">WhatsApp</a>}
+        {usuario.role === 'admin' && <button className="btn sec sm" style={{ background: '#fff' }} onClick={() => setDisponibilizar(true)}>Disponibilizar para usuário</button>}
       </>}>
       {carregando ? <Carregando /> : erro ? <Alerta>{erro}</Alerta> : (
         <>
+          {c.indicacao && <div className="alerta info">
+            <b>{c.indicacao.por || 'A administração'}</b> disponibilizou este currículo para você em {dataBR(c.indicacao.created_at)}.
+            {c.indicacao.mensagem && <div style={{ marginTop: 6 }}>“{c.indicacao.mensagem}”</div>}</div>}
           <div className="tags">
             {c.areas.map((a) => <span key={a} className="tag teal">{a}</span>)}
             {c.disponibilidade_imediata && <span className="tag amarelo">Disponibilidade imediata</span>}
@@ -221,6 +226,7 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
           <p className="small muted">Seu acesso a este perfil foi registrado na auditoria (LGPD).</p>
         </>
       )}
+      {disponibilizar && <Disponibilizar candidato={c} onFechar={() => setDisponibilizar(false)} />}
       {excluir && <Confirmar titulo="Excluir cadastro" perigo botao="Excluir" onFechar={() => setExcluir(false)}
         texto={`Excluir definitivamente o cadastro e o currículo de ${c.nome}?`}
         onConfirmar={async () => { await api.del(`/admin/candidatos/${id}`); toast('Cadastro excluído.'); onAlterado?.(); onFechar() }} />}
@@ -425,6 +431,89 @@ export function ImportarPDFs() {
         </div>
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ disponibilizar currículo para usuários (admin)
+export function Disponibilizar({ candidato, onFechar }) {
+  const toast = useToast()
+  const { dados: usuarios } = useDados(() => api.get('/admin/usuarios'))
+  const { dados: atuais, recarregar } = useDados(() => api.get(`/recrutamento/candidatos/${candidato.id}/indicacoes`), [candidato.id])
+  const [sel, setSel] = useState([])
+  const [busca, setBusca] = useState('')
+  const [mensagem, setMensagem] = useState('')
+  const [notificar, setNotificar] = useState(true)
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const equipe = (usuarios || []).filter((u) => u.ativo && u.role !== 'admin')
+    .filter((u) => !busca || `${u.nome} ${u.email} ${u.loja_nome}`.toLowerCase().includes(busca.toLowerCase()))
+  const comAcesso = new Set((atuais || []).map((a) => a.para_user_id))
+  const alterna = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
+  const enviar = async () => {
+    setErro(''); setOcupado(true)
+    try {
+      const r = await api.post(`/recrutamento/candidatos/${candidato.id}/indicacoes`, { user_ids: sel, mensagem, notificar })
+      toast(`Currículo disponibilizado para ${r.usuarios.join(', ')}.`); setSel([]); setMensagem(''); recarregar()
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  const grupo = (tipo, titulo) => {
+    const lista = equipe.filter((u) => u.role === tipo)
+    if (!lista.length) return null
+    return (<div><div className="rotulo" style={{ margin: '4px 0 8px' }}>{titulo}</div>
+      <div className="lista-usuarios">{lista.map((u) => (
+        <label key={u.id} className={'item-usuario ' + (sel.includes(u.id) ? 'on' : '')}>
+          <input type="checkbox" checked={sel.includes(u.id)} onChange={() => alterna(u.id)} />
+          <span><b>{u.nome}</b><span className="small muted"> · {u.loja_nome}</span>
+            {comAcesso.has(u.id) && <span className="tag teal" style={{ marginLeft: 6 }}>já tem acesso</span>}</span>
+        </label>))}</div></div>)
+  }
+  return (
+    <Modal titulo={`Disponibilizar currículo — ${candidato.nome}`} onFechar={onFechar} largura={640}
+      rodape={<><button className="btn sec" onClick={onFechar}>Fechar</button>
+        <button className="btn" disabled={!sel.length || ocupado} onClick={enviar}>{ocupado ? 'Enviando…' : `Disponibilizar${sel.length ? ` (${sel.length})` : ''}`}</button></>}>
+      <p className="muted" style={{ margin: 0 }}>O usuário passa a ver este perfil e o PDF em <b>Indicados para mim</b>, mesmo fora das áreas que ele normalmente consulta. O acesso fica registrado na auditoria.</p>
+      <input className="input" placeholder="Buscar usuário, loja ou setor…" value={busca} onChange={(e) => setBusca(e.target.value)} />
+      {!usuarios ? <Carregando /> : equipe.length === 0 ? <Vazio>Nenhum lojista ou usuário de setor cadastrado.</Vazio> : <>
+        {grupo('interno', 'Setores internos')}
+        {grupo('lojista', 'Lojistas')}
+      </>}
+      <Campo label="Recado (opcional)"><textarea className="input" style={{ minHeight: 70 }} placeholder="Ex.: Perfil bom para a vaga de caixa do fim de semana." value={mensagem} onChange={(e) => setMensagem(e.target.value)} /></Campo>
+      <label className="check"><input type="checkbox" checked={notificar} onChange={(e) => setNotificar(e.target.checked)} />Avisar por e-mail</label>
+      <Alerta>{erro}</Alerta>
+      {atuais?.length > 0 && <div>
+        <div className="rotulo" style={{ marginBottom: 6 }}>Quem já tem acesso</div>
+        <table className="tabela"><tbody>{atuais.map((a) => (
+          <tr key={a.id}><td><b>{a.nome}</b><div className="small muted">{a.loja_nome} · por {a.por || '—'} em {dataBR(a.created_at)}</div></td>
+            <td className="small">{a.visto_em ? `Visto em ${dataBR(a.visto_em)}` : 'Ainda não viu'}</td>
+            <td><button className="btn ghost sm" onClick={async () => { await api.del(`/recrutamento/indicacoes/${a.id}`); toast('Acesso removido.'); recarregar() }}>Remover acesso</button></td></tr>))}</tbody></table>
+      </div>}
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ indicados para mim (lojista / setor)
+export function Indicados({ query }) {
+  const { recarregar: recarregarUsuario } = useAuth()
+  const { dados, carregando, recarregar } = useDados(() => api.get('/recrutamento/indicados'))
+  const [aberto, setAberto] = useState(query.get('candidato') ? Number(query.get('candidato')) : null)
+  if (carregando && !dados) return <Carregando />
+  return (
+    <>
+      <div className="cabecalho"><h1>Indicados para mim</h1></div>
+      <p className="muted">Currículos que a administração do shopping disponibilizou para você.</p>
+      {dados.length === 0 ? <Vazio>Nenhum currículo indicado para você ainda.</Vazio> : (
+        <div className="cartao tabela-wrap"><table className="tabela">
+          <thead><tr><th>Candidato</th><th>Áreas</th><th>Recado</th><th>Indicado por</th><th>Data</th></tr></thead>
+          <tbody>{dados.map((c) => (
+            <tr key={c.indicacao_id} className="clicavel" onClick={() => setAberto(c.id)}>
+              <td><b>{c.nome}</b>{!c.visto_em && <span className="tag laranja" style={{ marginLeft: 6 }}>novo</span>}<div className="small muted">{c.cidade}{c.tem_cv ? ' · PDF' : ''}</div></td>
+              <td className="small">{c.areas.join(', ')}</td>
+              <td className="small" style={{ maxWidth: 280 }}>{c.mensagem}</td>
+              <td className="small">{c.por}</td>
+              <td className="small">{dataBR(c.indicado_em)}</td>
+            </tr>))}</tbody></table></div>)}
+      {aberto && <CandidatoGaveta id={aberto} onFechar={() => { setAberto(null); recarregar(); recarregarUsuario() }} />}
     </>
   )
 }

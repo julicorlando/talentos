@@ -321,3 +321,32 @@ def test_teste_smtp(app):
     assert adm.get("/api/admin/email").json["destino"] == "admin@shoppingcarpina.com.br"
     r = adm.post("/api/admin/email/testar", headers=H, json={"host": "host-que-nao-existe.invalid", "porta": "465", "seguranca": "ssl"})
     assert r.json["ok"] is False and r.json["etapas"][0]["etapa"] == "DNS"
+
+
+def test_disponibilizar_cv(app):
+    import io
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf_cv(CV)), "jose.pdf")})
+    cid = r.json["candidato_id"]
+    loja = adm.post("/api/admin/lojas", headers=H, json={"nome": "Loja X"}).json
+    u = adm.post("/api/admin/usuarios", headers=H, json={"nome": "Lojista X", "email": "lx@ex.com", "role": "lojista",
+                                                         "loja_id": loja["id"]}).json  # sem acesso ao banco
+    loj = app.test_client()
+    entrar(app, loj, "lx@ex.com", u["senha_provisoria"])
+    loj.post("/api/auth/trocar-senha", headers=H, json={"senha_atual": u["senha_provisoria"], "nova_senha": "Lojista123"})
+    assert loj.get(f"/api/recrutamento/candidatos/{cid}").status_code == 404
+    r = adm.post(f"/api/recrutamento/candidatos/{cid}/indicacoes", headers=H, json={"user_ids": [u["id"]], "mensagem": "Ótimo perfil para caixa"})
+    assert r.status_code == 200
+    assert any("disponibilizou" in m["texto"] for m in app.extensions["outbox"] if m["para"] == "lx@ex.com")
+    assert loj.get("/api/auth/eu").json["usuario"]["indicados_novos"] == 1
+    ind = loj.get("/api/recrutamento/indicados").json
+    assert ind[0]["id"] == cid and ind[0]["mensagem"] == "Ótimo perfil para caixa"
+    assert loj.get(f"/api/recrutamento/candidatos/{cid}").status_code == 200
+    assert loj.get(f"/api/recrutamento/candidatos/{cid}/cv").status_code == 200
+    assert loj.get("/api/auth/eu").json["usuario"]["indicados_novos"] == 0
+    lst = adm.get(f"/api/recrutamento/candidatos/{cid}/indicacoes").json
+    assert lst[0]["visto_em"]
+    adm.delete(f"/api/recrutamento/indicacoes/{lst[0]['id']}", headers=H)
+    assert loj.get(f"/api/recrutamento/candidatos/{cid}").status_code == 404

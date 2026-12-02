@@ -204,3 +204,12 @@ def testar_smtp(cfg, para, host=None, porta=None, seguranca=None):
             s.quit()
         except Exception:  # noqa: BLE001
             pass
+
+
+def enviar_indicacao(para, nome, candidato, por, mensagem, link):
+    recado = f'<p style="background:#f3f5f7;border-left:4px solid {TEAL};padding:10px 14px">{mensagem}</p>' if mensagem else ""
+    corpo = f"""<p>Olá, {nome.split(' ')[0]}!</p>
+<p><b>{por}</b> disponibilizou para você o currículo de <b>{candidato}</b> no Banco de Talentos.</p>{recado}
+<p><a href="{link}" style="display:inline-block;background:{TEAL};color:#fff;padding:10px 18px;border-radius:4px;text-decoration:none;font-weight:bold">Ver currículo</a></p>"""
+    texto = f"{por} disponibilizou para você o currículo de {candidato}.\n{mensagem}\n{link}"
+    enviar(para, f"Currículo disponibilizado para você: {candidato}", "Currículo indicado para você", corpo, texto)

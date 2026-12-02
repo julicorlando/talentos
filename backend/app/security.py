@@ -213,6 +213,9 @@ def usuario_publico(u):
     out["ver_banco"] = bool(out["ver_banco"])
     out["pode_publicar"] = bool(out["pode_publicar"])
     out["trocar_senha"] = bool(out["trocar_senha"])
+    if u["role"] in ("lojista", "interno"):
+        out["indicados_novos"] = q("SELECT COUNT(*) n FROM indicacoes WHERE para_user_id = ? AND visto_em IS NULL",
+                                   (u["id"],), one=True)["n"]
     if u.get("loja_id"):
         loja = q("SELECT nome, tipo FROM lojas WHERE id = ?", (u["loja_id"],), one=True)
         out["loja_nome"] = loja["nome"] if loja else None

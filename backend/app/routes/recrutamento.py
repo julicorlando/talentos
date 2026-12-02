@@ -47,6 +47,8 @@ def vaga_no_escopo(vid):
 def candidato_no_escopo(uid):
     if is_admin():
         return True
+    if q("SELECT 1 FROM indicacoes WHERE candidato_id = ? AND para_user_id = ?", (uid, g.user["id"]), one=True):
+        return True
     if g.user["loja_id"] and q("""SELECT 1 FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id
                                   WHERE c.candidato_id = ? AND v.loja_id = ?""", (uid, g.user["loja_id"]), one=True):
         return True
@@ -308,6 +310,11 @@ def ver_candidato(uid):
     c["candidaturas"] = q(sql + " ORDER BY c.created_at DESC", params)
     for cc in c["candidaturas"]:
         cc["status_label"] = STATUS_LABEL.get(cc["status"])
+    c["indicacao"] = q("""SELECT i.mensagem, i.created_at, u.nome AS por FROM indicacoes i LEFT JOIN users u ON u.id = i.por_user_id
+                           WHERE i.candidato_id = ? AND i.para_user_id = ?""", (uid, g.user["id"]), one=True)
+    if c["indicacao"]:
+        x("UPDATE indicacoes SET visto_em = COALESCE(visto_em, ?) WHERE candidato_id = ? AND para_user_id = ?",
+          (agora(), uid, g.user["id"]))
     auditar("visualizou_perfil", f"candidato:{uid}", c["nome"])
     return jsonify(c)
 
@@ -489,3 +496,71 @@ def reanalisar_todos():
         x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, cd["id"]))
     auditar("reanalisou_cvs", "banco", f"{n} PDFs")
     return jsonify({"ok": True, "analisados": n})
+
+
+# ------------------------------------------------------------------ disponibilizar currículo para usuários da equipe
+@bp.get("/candidatos/<int:uid>/indicacoes")
+@requer("admin")
+def listar_indicacoes(uid):
+    return jsonify(q("""SELECT i.id, i.para_user_id, i.mensagem, i.visto_em, i.created_at, u.nome, u.email, u.role,
+                               l.nome AS loja_nome, p.nome AS por
+                        FROM indicacoes i JOIN users u ON u.id = i.para_user_id
+                        LEFT JOIN lojas l ON l.id = u.loja_id LEFT JOIN users p ON p.id = i.por_user_id
+                        WHERE i.candidato_id = ? ORDER BY i.created_at DESC""", (uid,)))
+
+
+@bp.post("/candidatos/<int:uid>/indicacoes")
+@requer("admin")
+def criar_indicacoes(uid):
+    cand = q("SELECT nome FROM users WHERE id = ? AND role = 'candidato'", (uid,), one=True)
+    if not cand:
+        return erro("Candidato não encontrado.", 404)
+    d = request.get_json(silent=True) or {}
+    ids = [int(i) for i in d.get("user_ids") or [] if str(i).isdigit()]
+    if not ids:
+        return erro("Selecione pelo menos um usuário.")
+    mensagem = str(d.get("mensagem") or "").strip()[:1000]
+    novos = []
+    for u in q(f"SELECT * FROM users WHERE role IN ('lojista','interno') AND ativo = 1 AND id IN ({','.join('?' * len(ids))})", ids):
+        ja = q("SELECT id FROM indicacoes WHERE candidato_id = ? AND para_user_id = ?", (uid, u["id"]), one=True)
+        if ja:
+            x("UPDATE indicacoes SET mensagem = ?, por_user_id = ?, visto_em = NULL, created_at = ? WHERE id = ?",
+              (mensagem, g.user["id"], agora(), ja["id"]))
+        else:
+            x("INSERT INTO indicacoes (candidato_id, para_user_id, por_user_id, mensagem, created_at) VALUES (?,?,?,?,?)",
+              (uid, u["id"], g.user["id"], mensagem, agora()))
+        novos.append(u["nome"])
+        if d.get("notificar", True):
+            base = "/interno" if u["role"] == "interno" else "/painel"
+            mailer.enviar_indicacao(u["email"], u["nome"], cand["nome"], g.user["nome"], mensagem,
+                                    f"{current_app.config['PUBLIC_URL']}{base}/indicados?candidato={uid}")
+        auditar("disponibilizou_cv", f"candidato:{uid}", f"para {u['email']}")
+    if not novos:
+        return erro("Nenhum usuário ativo de loja ou setor foi selecionado.")
+    return jsonify({"ok": True, "usuarios": novos})
+
+
+@bp.delete("/indicacoes/<int:iid>")
+@requer("admin")
+def remover_indicacao(iid):
+    i = q("SELECT * FROM indicacoes WHERE id = ?", (iid,), one=True)
+    if i:
+        x("DELETE FROM indicacoes WHERE id = ?", (iid,))
+        auditar("removeu_acesso_cv", f"candidato:{i['candidato_id']}", f"user:{i['para_user_id']}")
+    return jsonify({"ok": True})
+
+
+@bp.get("/indicados")
+@requer("lojista", "interno")
+def meus_indicados():
+    rows = q("""SELECT i.id AS indicacao_id, i.mensagem, i.visto_em, i.created_at AS indicado_em, p.nome AS por,
+                       u.id, u.nome, u.email, cd.*
+                FROM indicacoes i JOIN users u ON u.id = i.candidato_id JOIN candidatos cd ON cd.user_id = u.id
+                LEFT JOIN users p ON p.id = i.por_user_id
+                WHERE i.para_user_id = ? AND u.ativo = 1 ORDER BY i.created_at DESC""", (g.user["id"],))
+    out = []
+    for r in rows:
+        item = formata_candidato(r, areas_do_candidato(r["id"]))
+        item.update({k: r[k] for k in ("indicacao_id", "mensagem", "visto_em", "indicado_em", "por")})
+        out.append(item)
+    return jsonify(out)

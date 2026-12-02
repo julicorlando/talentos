@@ -162,6 +162,18 @@ CREATE TABLE IF NOT EXISTS auditoria (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS indicacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    para_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    por_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    mensagem TEXT DEFAULT '',
+    visto_em TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (candidato_id, para_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_indic_para ON indicacoes(para_user_id);
 CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
 CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);
 CREATE INDEX IF NOT EXISTS idx_cand_user ON candidaturas(candidato_id);
