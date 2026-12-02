@@ -329,3 +329,125 @@ def put_avisos():
     cfg = avisos.salvar_config(request.get_json(silent=True) or {})
     auditar("config_avisos", "avisos", str(cfg))
     return jsonify({"config": cfg, "desatualizados": avisos.desatualizados_total()})
+
+
+
+# ------------------------------------------------------------------ tarefas em segundo plano
+@bp.get("/tarefas/<int:tid>")
+@requer("admin")
+def ver_tarefa(tid):
+    from .. import tarefas
+    t = tarefas.obter(tid)
+    return jsonify(t) if t else erro("Tarefa não encontrada.", 404)
+
+
+# ------------------------------------------------------------------ busca de currículos numa caixa de e-mail (IMAP)
+def _params_email(d):
+    return {"host": (d.get("host") or "").strip(), "porta": int(d.get("porta") or 993),
+            "usuario": (d.get("usuario") or "").strip(), "pasta": (d.get("pasta") or "INBOX").strip(),
+            "desde": (d.get("desde") or "").strip()[:10] or None,
+            "area_id": int(d["area_id"]) if str(d.get("area_id") or "").isdigit() else None,
+            "vaga_id": int(d["vaga_id"]) if str(d.get("vaga_id") or "").isdigit() else None}
+
+
+@bp.post("/email-importar/pastas")
+@requer("admin")
+def email_pastas():
+    from ..importar_email import ErroEmail, conectar, listar_pastas
+    d = request.get_json(silent=True) or {}
+    p = _params_email(d)
+    if not p["host"] or not p["usuario"] or not d.get("senha"):
+        return erro("Informe servidor, e-mail e senha.")
+    try:
+        m = conectar(p["host"], p["porta"], p["usuario"], d["senha"])
+        pastas = listar_pastas(m)
+        m.logout()
+    except ErroEmail as e:
+        return erro(str(e))
+    return jsonify({"pastas": pastas})
+
+
+@bp.post("/email-importar")
+@requer("admin")
+def email_importar():
+    from .. import tarefas
+    from ..importar_email import ErroEmail, conectar, executar
+    d = request.get_json(silent=True) or {}
+    p = _params_email(d)
+    if not p["host"] or not p["usuario"] or not d.get("senha"):
+        return erro("Informe servidor, e-mail e senha.")
+    if tarefas.em_execucao("email"):
+        return erro("Já existe uma busca de e-mail em andamento. Aguarde terminar.")
+    try:  # valida o acesso antes de iniciar (erro aparece na hora)
+        conectar(p["host"], p["porta"], p["usuario"], d["senha"]).logout()
+    except ErroEmail as e:
+        return erro(str(e))
+    tid = tarefas.criar("email", mensagem="Conectando à caixa de e-mail…")
+    auditar("importar_email", "banco", f"{p['usuario']} / {p['pasta']} desde {p['desde'] or 'sempre'}")
+    tarefas.iniciar(tid, executar, p, d["senha"])  # a senha não é salva em lugar nenhum
+    return jsonify({"tarefa": tid})
+
+
+# ------------------------------------------------------------------ armazenamento (compactação dos PDFs)
+def _tamanho_pasta(pasta):
+    total, n = 0, 0
+    for nome in os.listdir(pasta):
+        if nome.endswith(".pdf"):
+            total += os.path.getsize(os.path.join(pasta, nome))
+            n += 1
+    return total, n
+
+
+@bp.get("/armazenamento")
+@requer("admin")
+def armazenamento():
+    total, n = _tamanho_pasta(current_app.config["UPLOAD_DIR"])
+    banco = os.path.getsize(current_app.config["DATABASE_PATH"])
+    ultima = q("SELECT * FROM tarefas WHERE tipo = 'compactar' ORDER BY id DESC LIMIT 1", one=True)
+    return jsonify({"pdfs": n, "pdfs_bytes": total, "banco_bytes": banco, "ultima": ultima})
+
+
+def _compactar_todos(tid):
+    import json as _json
+    from .. import tarefas
+    from ..compactar import compactar_pdf
+    pasta = current_app.config["UPLOAD_DIR"]
+    nomes = sorted(n for n in os.listdir(pasta) if n.endswith(".pdf"))
+    tarefas.atualizar(tid, total=len(nomes))
+    antes = depois = reduzidos = 0
+    for i, nome in enumerate(nomes, 1):
+        caminho = os.path.join(pasta, nome)
+        try:
+            with open(caminho, "rb") as fh:
+                dados = fh.read()
+            novo, info = compactar_pdf(dados)
+            antes += len(dados)
+            depois += len(novo)
+            if len(novo) < len(dados):
+                tmp = caminho + ".tmp"
+                with open(tmp, "wb") as fh:
+                    fh.write(novo)
+                os.replace(tmp, caminho)  # troca atômica
+                reduzidos += 1
+        except Exception:  # noqa: BLE001
+            current_app.logger.exception("Falha ao compactar %s", nome)
+        if i % 5 == 0 or i == len(nomes):
+            tarefas.atualizar(tid, progresso=i, resultado={"antes": antes, "depois": depois, "reduzidos": reduzidos},
+                              mensagem=f"{i} de {len(nomes)} PDFs")
+    from ..db import get_db
+    db = get_db()
+    db.execute("VACUUM")  # devolve ao disco o espaço livre do banco
+    tarefas.atualizar(tid, status="concluida", resultado={"antes": antes, "depois": depois, "reduzidos": reduzidos},
+                      mensagem=f"{reduzidos} de {len(nomes)} PDFs reduzidos")
+    auditar("compactou_pdfs", "armazenamento", _json.dumps({"antes": antes, "depois": depois, "reduzidos": reduzidos}))
+
+
+@bp.post("/armazenamento/compactar")
+@requer("admin")
+def compactar_existentes():
+    from .. import tarefas
+    if tarefas.em_execucao("compactar"):
+        return erro("A compactação já está em andamento.")
+    tid = tarefas.criar("compactar", mensagem="Compactando os PDFs…")
+    tarefas.iniciar(tid, _compactar_todos)
+    return jsonify({"tarefa": tid})

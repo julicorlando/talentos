@@ -151,6 +151,9 @@ def erro(msg, status=400, **extra):
 
 
 def ip_cliente():
+    from flask import has_request_context
+    if not has_request_context():
+        return ""
     fwd = request.headers.get("X-Forwarded-For", "")
     return (fwd.split(",")[0].strip() if fwd else request.remote_addr) or ""
 

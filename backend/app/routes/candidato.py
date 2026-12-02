@@ -7,6 +7,7 @@ from flask import Blueprint, current_app, g, jsonify, request, send_file
 from ..db import agora, q, x
 from ..security import auditar, confere_senha, erro, fecha_sessao, requer
 from ..analise_cv import extrair_texto
+from ..compactar import compactar_pdf
 from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, agendar_ia, analisar_cv, aplica_analise_ao_perfil,
                         areas_do_candidato, caminho_cv, carrega_candidato, formata_vaga)
 from ..triagem import calcula
@@ -81,8 +82,9 @@ def enviar_cv():
     uid = g.user["id"]
     antigo = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
     nome = f"{uid}_{secrets.token_hex(12)}.pdf"
+    compactado, _info = compactar_pdf(dados)
     with open(caminho_cv(nome), "wb") as out:
-        out.write(dados)
+        out.write(compactado)
     original = os.path.basename(f.filename)[:120]
     texto = extrair_texto(dados)
     analise = analisar_cv(texto, original)

@@ -24,6 +24,10 @@ Visual conforme o Manual de Identidade Visual (Estúdio Mola): logotipo vetorial
 
 **Compartilhar vagas:** a página da vaga tem botões para WhatsApp, Instagram, Telegram, LinkedIn, Facebook e copiar link. O link gera prévia com título da vaga e imagem (Open Graph). No Instagram, que não aceita compartilhamento por link na web, o celular abre o menu de compartilhar e o computador copia o link.
 
+**Buscar currículos em e-mail:** em *Admin → Buscar em e-mail* o admin conecta temporariamente uma caixa (IMAP/SSL, porta 993). A caixa é lida em modo somente leitura, os anexos PDF e ZIP são importados com a análise completa e anexos idênticos são pulados. A senha é usada só naquela busca e não é salva. Currículos em Word (.doc/.docx) são contados, mas não importados.
+
+**Economia de espaço:** todo PDF é compactado ao ser enviado (Ghostscript a 150 dpi, com reserva em pypdf), mantendo o texto e as páginas. O botão *Compactar arquivos existentes* (Visão geral) reduz os PDFs já guardados e compacta o banco.
+
 ## Tecnologia
 
 - **Frontend:** React 19 + Vite (sem dependências extras)

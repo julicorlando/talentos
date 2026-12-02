@@ -1,5 +1,6 @@
 """Rotas compartilhadas entre admin (acesso total) e lojista (escopo da própria loja)."""
 import csv
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 from .. import avisos, mailer
 
 from ..analise_cv import extrair_texto
+from ..compactar import compactar_pdf
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
 from ..security import auditar, erro, requer
 from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, revisar_candidato, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
@@ -392,6 +394,40 @@ class ErroImportacao(Exception):
     pass
 
 
+def entradas_zip(z):
+    return [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename
+            and not os.path.basename(i.filename).startswith(".")]
+
+
+def importar_zip_aberto(z, area=None, vaga_id=None):
+    """Importa os PDFs de um zipfile.ZipFile já aberto. Devolve a lista de resultados."""
+    limite_cv = current_app.config["MAX_CV_MB"] * 1024 * 1024
+    itens = []
+    for info in entradas_zip(z)[:current_app.config["MAX_ZIP_ARQUIVOS"]]:
+        nome = info.filename
+        try:
+            nome = info.filename.encode("cp437").decode("utf-8") if not info.flag_bits & 0x800 else info.filename
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+        base = os.path.basename(nome)
+        if not base.lower().endswith(".pdf"):
+            itens.append({"status": "ignorado", "arquivo": base, "erro": "Não é PDF"})
+            continue
+        if info.file_size > limite_cv:  # tamanho descompactado declarado (protege contra zip-bomb)
+            itens.append({"status": "erro", "arquivo": base, "erro": f"Maior que {current_app.config['MAX_CV_MB']} MB"})
+            continue
+        try:
+            with z.open(info) as fh:
+                conteudo = fh.read(limite_cv + 1)
+            itens.append(_importar_um(conteudo, base, area, vaga_id))
+        except ErroImportacao as e:
+            itens.append({"status": "erro", "arquivo": base, "erro": str(e)})
+        except Exception:  # noqa: BLE001
+            current_app.logger.exception("Falha ao importar %s", base)
+            itens.append({"status": "erro", "arquivo": base, "erro": "Não foi possível ler o arquivo"})
+    return itens
+
+
 def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
     """Analisa 1 PDF e cria/atualiza o perfil no banco de talentos. Devolve o resumo do resultado."""
     limite = current_app.config["MAX_CV_MB"] * 1024 * 1024
@@ -399,6 +435,7 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
         raise ErroImportacao(f"Arquivo maior que {current_app.config['MAX_CV_MB']} MB.")
     if not dados.startswith(b"%PDF-"):
         raise ErroImportacao("O arquivo não é um PDF.")
+    hash_original = hashlib.sha256(dados).hexdigest()
     texto = extrair_texto(dados)
     analise = analisar_cv(texto, nome_arquivo or "")
     analise_json = json.dumps(analise, ensure_ascii=False)
@@ -417,8 +454,9 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
         uid, status = existente["id"], "ja_cadastrado"  # perfil do próprio candidato: não substitui o CV dele
     else:
         arquivo = f"imp_{secrets.token_hex(14)}.pdf"
+        compactado, _info = compactar_pdf(dados)
         with open(caminho_cv(arquivo), "wb") as out:
-            out.write(dados)
+            out.write(compactado)
         if existente:
             uid, status = existente["id"], "atualizado"
             if existente["cv_arquivo"]:
@@ -449,6 +487,7 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
             if not q("SELECT 1 FROM candidaturas WHERE vaga_id = ? AND candidato_id = ?", (vaga_id, uid), one=True):
                 x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
                   (vaga_id, uid, score, now, now))
+    x("INSERT OR IGNORE INTO cv_hashes (hash, candidato_id, created_at) VALUES (?,?,?)", (hash_original, uid, now))
     if status != "ja_cadastrado":
         agendar_ia(uid)
     auditar("importou_cv", f"candidato:{uid}", f"{status}: {original}")
@@ -490,36 +529,9 @@ def importar_zip():
         z = zipfile.ZipFile(io.BytesIO(dados))
     except zipfile.BadZipFile:
         return erro("Arquivo .zip inválido ou corrompido.")
-    limite_cv = current_app.config["MAX_CV_MB"] * 1024 * 1024
-    entradas = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename
-                and not os.path.basename(i.filename).startswith(".")]
-    if len(entradas) > current_app.config["MAX_ZIP_ARQUIVOS"]:
-        return erro(f"O .zip tem {len(entradas)} arquivos; o limite é {current_app.config['MAX_ZIP_ARQUIVOS']} por envio.")
-    area = request.form.get("area_id", type=int)
-    vaga_id = request.form.get("vaga_id", type=int)
-    itens = []
-    for info in entradas:
-        nome = info.filename
-        try:
-            nome = info.filename.encode("cp437").decode("utf-8") if not info.flag_bits & 0x800 else info.filename
-        except (UnicodeEncodeError, UnicodeDecodeError):
-            pass
-        base = os.path.basename(nome)
-        if not base.lower().endswith(".pdf"):
-            itens.append({"status": "ignorado", "arquivo": base, "erro": "Não é PDF"})
-            continue
-        if info.file_size > limite_cv:  # tamanho descompactado declarado (protege contra zip-bomb)
-            itens.append({"status": "erro", "arquivo": base, "erro": f"Maior que {current_app.config['MAX_CV_MB']} MB"})
-            continue
-        try:
-            with z.open(info) as fh:
-                conteudo = fh.read(limite_cv + 1)
-            itens.append(_importar_um(conteudo, base, area, vaga_id))
-        except ErroImportacao as e:
-            itens.append({"status": "erro", "arquivo": base, "erro": str(e)})
-        except Exception:
-            current_app.logger.exception("Falha ao importar %s", base)
-            itens.append({"status": "erro", "arquivo": base, "erro": "Não foi possível ler o arquivo"})
+    if len(entradas_zip(z)) > current_app.config["MAX_ZIP_ARQUIVOS"]:
+        return erro(f"O .zip tem {len(entradas_zip(z))} arquivos; o limite é {current_app.config['MAX_ZIP_ARQUIVOS']} por envio.")
+    itens = importar_zip_aberto(z, request.form.get("area_id", type=int), request.form.get("vaga_id", type=int))
     resumo = {k: sum(1 for i in itens if i["status"] == k) for k in ("criado", "atualizado", "ja_cadastrado", "ignorado", "erro")}
     auditar("importou_zip", "banco", f"{os.path.basename(f.filename)}: {resumo}")
     return jsonify({"itens": itens, "resumo": resumo})

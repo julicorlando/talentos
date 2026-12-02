@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ICONES, Icone, Painel } from '../../components/Layout'
-import { Alerta, Campo, Carregando, Chips, Confirmar, Modal, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
+import { Alerta, Campo, Carregando, Chips, Confirmar, Modal, Progresso, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
 import { api, dataHoraBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Link, casar, useRota } from '../../lib/router'
 import { TrocarSenha } from '../candidato/Candidato'
-import { BancoTalentos, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
+import { BancoTalentos, CandidatoGaveta, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
 
 export default function AreaAdmin() {
   const { usuario } = useAuth()
@@ -15,6 +15,7 @@ export default function AreaAdmin() {
     { to: '/admin/vagas', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
     { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
     { to: '/admin/importar', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
+    { to: '/admin/buscar-email', label: 'Buscar em e-mail', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/lojas', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
     { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
     { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
@@ -28,6 +29,7 @@ export default function AreaAdmin() {
   else if (path === '/admin/vagas') pagina = <VagasGestao base="/admin" />
   else if (path === '/admin/banco') pagina = <BancoTalentos query={query} key={query.toString()} />
   else if (path === '/admin/importar') pagina = <ImportarPDFs />
+  else if (path === '/admin/buscar-email') pagina = <BuscarEmail />
   else if (path === '/admin/lojas') pagina = <Lojas />
   else if (path === '/admin/usuarios') pagina = <Usuarios />
   else if (path === '/admin/areas') pagina = <Areas />
@@ -53,6 +55,7 @@ function VisaoGeral() {
         <div className="kpi"><small>Candidaturas</small><b>{d.candidaturas}</b><span className="small muted">+{d.candidaturas_7d} em 7 dias</span></div>
         <div className="kpi"><small>Currículos em PDF</small><b>{d.com_cv}</b><span className="small muted">{d.lojistas} usuários de lojas e setores</span></div>
       </div>
+      <Armazenamento />
       <div className="grid-2">
         <div className="cartao">
           <div className="cartao-titulo"><span className="marca" /><h2>Candidatos por área de interesse</h2></div>
@@ -214,7 +217,7 @@ function Areas() {
 }
 
 // ------------------------------------------------------------------ auditoria
-const ACOES = { login: 'Login', config_avisos: 'Configurou avisos', avisos_vaga: 'Enviou avisos da vaga', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
+const ACOES = { login: 'Login', importar_email: 'Buscou currículos no e-mail', compactou_pdfs: 'Compactou PDFs', revisou_cvs: 'Revisou currículos', config_avisos: 'Configurou avisos', avisos_vaga: 'Enviou avisos da vaga', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
   status_candidatura: 'Mudou situação', vaga_criada: 'Criou vaga', vaga_editada: 'Editou vaga', vaga_excluida: 'Excluiu vaga', usuario_criado: 'Criou usuário',
   usuario_editado: 'Editou usuário', usuario_excluido: 'Excluiu usuário', senha_resetada: 'Gerou nova senha', loja_criada: 'Criou loja', loja_editada: 'Editou loja',
   loja_excluida: 'Excluiu loja', candidato_excluido: 'Excluiu candidato', candidato_editado: 'Editou candidato', conta_excluida_pelo_titular: 'Candidato excluiu a conta', trocou_senha: 'Trocou senha' }
@@ -341,6 +344,118 @@ function AvisosConfig() {
           ? <Alerta tipo="ok">Análise com IA <b>ativa</b>: depois da leitura automática, cada currículo é revisado pela IA (nome próprio, experiências, áreas, setores sugeridos, resumo e pontos fortes).</Alerta>
           : <Alerta tipo="info">Análise automática <b>por regras</b> ativa (lê o currículo inteiro: nome, contato, seções, experiências, cursos, idiomas, áreas e setores sugeridos). Para ativar a análise com IA, adicione a variável <code>ANTHROPIC_API_KEY</code> no Coolify e faça o redeploy.</Alerta>}
       </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ tarefas em segundo plano (progresso)
+function useTarefa(id) {
+  const [t, setT] = useState(null)
+  useEffect(() => {
+    if (!id) return undefined
+    let vivo = true
+    const tick = async () => {
+      try { const r = await api.get(`/admin/tarefas/${id}`); if (!vivo) return; setT(r); if (r.status === 'executando') setTimeout(tick, 2000) }
+      catch { if (vivo) setTimeout(tick, 4000) }
+    }
+    tick()
+    return () => { vivo = false }
+  }, [id])
+  return t
+}
+
+const mb = (b) => (b >= 1024 * 1024 * 1024 ? `${(b / 1024 / 1024 / 1024).toFixed(2)} GB` : `${(b / 1024 / 1024).toFixed(1)} MB`).replace('.', ',')
+
+function Armazenamento() {
+  const { dados, recarregar } = useDados(() => api.get('/admin/armazenamento'))
+  const [tid, setTid] = useState(null)
+  const [erro, setErro] = useState('')
+  const t = useTarefa(tid)
+  useEffect(() => { if (t && t.status !== 'executando') recarregar() }, [t?.status]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!dados) return null
+  const r = t?.resultado
+  return (
+    <div className="cartao" style={{ marginBottom: 18 }}>
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-navy)' }} /><h2>Armazenamento</h2><span className="spacer" />
+        <button className="btn sec sm" disabled={t?.status === 'executando'} onClick={async () => { setErro(''); try { setTid((await api.post('/admin/armazenamento/compactar')).tarefa) } catch (e) { setErro(e.message) } }}>
+          {t?.status === 'executando' ? 'Compactando…' : 'Compactar arquivos existentes'}</button></div>
+      <p style={{ margin: 0 }}><b>{dados.pdfs}</b> currículos em PDF ocupando <b>{mb(dados.pdfs_bytes)}</b> · banco de dados {mb(dados.banco_bytes)}. Todo PDF novo já é reduzido automaticamente ao ser enviado.</p>
+      <Alerta>{erro}</Alerta>
+      {t && <div style={{ marginTop: 12 }}>
+        <Progresso valor={t.total ? Math.round((100 * t.progresso) / t.total) : 0} />
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{t.mensagem}{r?.antes ? ` · ${mb(r.antes)} → ${mb(r.depois)} (economia de ${Math.round(100 - (100 * r.depois) / r.antes)}%)` : ''}</p>
+      </div>}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ buscar currículos numa caixa de e-mail
+const ST_EMAIL = { criado: ['Novo no banco', 'teal'], atualizado: ['Atualizado', 'amarelo'], ja_cadastrado: ['Já tinha cadastro', 'navy'], erro: ['Erro', 'laranja'], ignorado: ['Ignorado', ''] }
+
+function BuscarEmail() {
+  const { opcoes } = useAuth()
+  const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
+  const [f, setF] = useState({ host: 'mail.shoppingcarpina.com.br', porta: '993', usuario: '', senha: '', pasta: 'INBOX', desde: '', area_id: '', vaga_id: '' })
+  const [pastas, setPastas] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [tid, setTid] = useState(null)
+  const [aberto, setAberto] = useState(null)
+  const t = useTarefa(tid)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const carregarPastas = async () => {
+    setErro(''); setOcupado(true)
+    try { const r = await api.post('/admin/email-importar/pastas', f); setPastas(r.pastas) } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  const iniciar = async () => {
+    setErro(''); setOcupado(true)
+    try { const r = await api.post('/admin/email-importar', f); setTid(r.tarefa); setF((x) => ({ ...x, senha: '' })) } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  const r = t?.resultado || {}
+  return (
+    <>
+      <div className="cabecalho"><h1>Buscar currículos em e-mail</h1></div>
+      <p className="muted" style={{ maxWidth: 780 }}>Conecte temporariamente a caixa de e-mail onde os currículos chegam. O sistema lê as mensagens <b>sem alterar nada</b> (elas continuam como lidas/não lidas), pega os anexos <b>PDF</b> e <b>ZIP</b>, faz a análise completa e coloca no banco de talentos. Anexos repetidos são pulados. <b>A senha é usada só nesta busca e não fica salva.</b></p>
+      <div className="cartao">
+        <div className="grid-3">
+          <Campo label="Servidor IMAP" className="span-2"><input className="input" value={f.host} onChange={set('host')} /></Campo>
+          <Campo label="Porta (SSL)"><input className="input" inputMode="numeric" value={f.porta} onChange={set('porta')} /></Campo>
+          <Campo label="E-mail da caixa"><input className="input" type="email" autoComplete="off" value={f.usuario} onChange={set('usuario')} placeholder="rh@shoppingcarpina.com.br" /></Campo>
+          <Campo label="Senha do e-mail"><input className="input" type="password" autoComplete="new-password" value={f.senha} onChange={set('senha')} /></Campo>
+          <Campo label="Pasta">{pastas
+            ? <select className="input" value={f.pasta} onChange={set('pasta')}>{pastas.map((p) => <option key={p}>{p}</option>)}</select>
+            : <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}><input className="input" value={f.pasta} onChange={set('pasta')} /><button className="btn sec sm" disabled={ocupado || !f.usuario || !f.senha} onClick={carregarPastas}>Listar</button></div>}</Campo>
+          <Campo label="Somente e-mails desde (opcional)"><input className="input" type="date" value={f.desde} onChange={set('desde')} /></Campo>
+          <Campo label="Área (opcional)"><select className="input" value={f.area_id} onChange={set('area_id')}><option value="">Detectar automaticamente</option>{opcoes?.areas.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select></Campo>
+          <Campo label="Vincular a uma vaga (opcional)"><select className="input" value={f.vaga_id} onChange={set('vaga_id')}><option value="">Só banco de talentos</option>{vagas?.map((v) => <option key={v.id} value={v.id}>{v.titulo}{v.loja_nome ? ` · ${v.loja_nome}` : ''}</option>)}</select></Campo>
+        </div>
+        <Alerta>{erro}</Alerta>
+        <div className="row" style={{ marginTop: 16 }}>
+          <button className="btn" disabled={ocupado || !f.usuario || !f.senha || t?.status === 'executando'} onClick={iniciar}>{ocupado ? 'Conectando…' : 'Buscar currículos'}</button>
+          <span className="small muted">Para o Gmail/Outlook use uma "senha de app". Caixas grandes podem levar alguns minutos — pode sair desta tela que a busca continua.</span>
+        </div>
+      </div>
+      {t && <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" /><h2>{t.status === 'executando' ? 'Buscando…' : t.status === 'erro' ? 'A busca parou' : 'Busca concluída'}</h2></div>
+        <Progresso valor={t.total ? Math.round((100 * t.progresso) / t.total) : (t.status === 'executando' ? 2 : 100)} />
+        <p className="small muted">{t.mensagem}</p>
+        <div className="kpis">
+          <div className="kpi"><small>Mensagens lidas</small><b>{r.mensagens || 0}</b><span className="small muted">{r.anexos || 0} anexos PDF/ZIP</span></div>
+          <div className="kpi"><small>Novos no banco</small><b>{r.criado || 0}</b><span className="small muted">{r.atualizado || 0} atualizados</span></div>
+          <div className="kpi"><small>Repetidos pulados</small><b>{r.repetido || 0}</b><span className="small muted">{r.ja_cadastrado || 0} já tinham cadastro</span></div>
+          <div className="kpi"><small>Não importados</small><b>{(r.erro || 0) + (r.word || 0)}</b><span className="small muted">{r.word || 0} em Word (.doc/.docx)</span></div>
+        </div>
+        {r.word > 0 && <Alerta tipo="aviso">{r.word} currículo(s) estavam em Word (.doc/.docx). Salve-os como PDF e use <b>Importar PDFs</b>.</Alerta>}
+        {r.itens?.length > 0 && <div className="tabela-wrap" style={{ maxHeight: 420, overflowY: 'auto', marginTop: 12 }}><table className="tabela">
+          <thead><tr><th>Anexo</th><th>Remetente</th><th>Resultado</th><th>Nome identificado</th><th>Áreas</th></tr></thead>
+          <tbody>{r.itens.map((x, i) => (
+            <tr key={i} className={x.candidato_id ? 'clicavel' : ''} onClick={() => x.candidato_id && setAberto(x.candidato_id)}>
+              <td className="small">{x.arquivo}</td><td className="small">{x.remetente}</td>
+              <td><span className={'tag ' + (ST_EMAIL[x.status]?.[1] || '')}>{ST_EMAIL[x.status]?.[0] || x.status}</span>{x.erro && <div className="small" style={{ color: 'var(--erro)' }}>{x.erro}</div>}</td>
+              <td><b>{x.nome}</b><div className="small muted">{x.email}</div></td><td className="small">{x.areas?.join(', ')}</td>
+            </tr>))}</tbody></table></div>}
+      </div>}
+      {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} />}
     </>
   )
 }

@@ -472,3 +472,89 @@ def test_visualizacoes_vaga(app):
     lista = adm.get("/api/recrutamento/vagas").json
     assert next(x for x in lista if x["id"] == v["id"])["pessoas_viram"] == 2
     assert "pessoas_viram" not in anon.get(f"/api/publico/vagas/{v['id']}").json
+
+
+def _espera_tarefa(adm, tid):
+    import time
+    for _ in range(100):
+        t = adm.get(f"/api/admin/tarefas/{tid}").json
+        if t["status"] != "executando":
+            return t
+        time.sleep(0.1)
+    raise AssertionError("tarefa não terminou")
+
+
+def test_compactacao(app):
+    import io, os
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from PIL import Image
+    import numpy as np
+    arr = (np.random.rand(1100, 900, 3) * 60 + 100).astype("uint8")
+    Image.fromarray(arr).save("/tmp/_f.png")
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=A4)
+    for i, l in enumerate(CV.strip().splitlines()):
+        c.drawString(50, 800 - i * 16, l)
+    c.drawImage("/tmp/_f.png", 50, 50, width=300, height=380); c.save()
+    pdf = buf.getvalue()
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf), "foto.pdf")})
+    assert r.status_code == 200, r.json
+    pasta = app.config["UPLOAD_DIR"]
+    salvo = [f for f in os.listdir(pasta) if f.endswith(".pdf")]
+    assert os.path.getsize(os.path.join(pasta, salvo[0])) < len(pdf) / 3  # foi reduzido no upload
+    # arquivo "antigo" grande sem compactar
+    with open(os.path.join(pasta, "antigo.pdf"), "wb") as fh:
+        fh.write(pdf)
+    t = adm.post("/api/admin/armazenamento/compactar", headers=H).json
+    t = _espera_tarefa(adm, t["tarefa"])
+    assert t["status"] == "concluida" and t["resultado"]["reduzidos"] >= 1, t
+    assert os.path.getsize(os.path.join(pasta, "antigo.pdf")) < len(pdf) / 3
+    assert adm.get("/api/admin/armazenamento").json["pdfs"] == 2
+
+
+def test_importar_email_imap(app, monkeypatch):
+    """Simula uma caixa IMAP com 3 mensagens (PDF, ZIP e Word)."""
+    import io, zipfile
+    from email.message import EmailMessage
+    from app import importar_email
+    def msg(anexos):
+        m = EmailMessage(); m["From"] = "Fulano <f@ex.com>"; m["Subject"] = "Currículo"; m.set_content("segue")
+        for nome, dados, tipo in anexos:
+            mt, st = tipo.split("/")
+            m.add_attachment(dados, maintype=mt, subtype=st, filename=nome)
+        return m.as_bytes()
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        z.writestr("maria.pdf", pdf_cv("MARIA SOUZA LIMA\\nPaudalho | maria.souza@ex.com\\nEnsino medio completo. Vendas e atendimento ao cliente 2020 - 2023."))
+    jose = pdf_cv(CV)
+    caixa = {b"1": msg([("Curriculo Jose.pdf", jose, "application/pdf")]),
+             b"2": msg([("cvs.zip", zbuf.getvalue(), "application/zip")]),
+             b"3": msg([("cv.docx", b"PK..", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")]),
+             b"4": msg([("Curriculo Jose (1).pdf", jose, "application/pdf")])}  # anexo repetido
+
+    class FakeIMAP:
+        def __init__(self, *a, **k): pass
+        def login(self, u, s):
+            if s != "certa":
+                raise importar_email.imaplib.IMAP4.error("auth")
+        def select(self, pasta, readonly=False): assert readonly; return "OK", [b"4"]
+        def search(self, *a): return "OK", [b"1 2 3 4"]
+        def fetch(self, mid, q): assert "PEEK" in q; return "OK", [(b"x", caixa[mid])]
+        def list(self): return "OK", [b'(\\\\HasNoChildren) "/" "INBOX"', b'(\\\\HasNoChildren) "/" "Curriculos"']
+        def logout(self): pass
+    monkeypatch.setattr(importar_email.imaplib, "IMAP4_SSL", FakeIMAP)
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    base = {"host": "mail.ex.com", "porta": 993, "usuario": "rh@ex.com"}
+    assert adm.post("/api/admin/email-importar", headers=H, json={**base, "senha": "errada"}).status_code == 400
+    assert "Curriculos" in adm.post("/api/admin/email-importar/pastas", headers=H, json={**base, "senha": "certa"}).json["pastas"]
+    r = adm.post("/api/admin/email-importar", headers=H, json={**base, "senha": "certa", "pasta": "INBOX"}).json
+    t = _espera_tarefa(adm, r["tarefa"])
+    res = t["resultado"]
+    assert t["status"] == "concluida", t
+    assert res["criado"] == 2 and res["repetido"] == 1 and res["word"] == 1, res
+    assert "certa" not in str(adm.get(f"/api/admin/tarefas/{r['tarefa']}").json)  # senha não é guardada
+    assert adm.get("/api/recrutamento/banco?somente_banco=0").json["total"] == 2

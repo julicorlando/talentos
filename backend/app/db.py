@@ -198,6 +198,25 @@ CREATE TABLE IF NOT EXISTS vaga_visualizacoes (
 );
 CREATE INDEX IF NOT EXISTS idx_visu_vaga ON vaga_visualizacoes(vaga_id, dia);
 
+CREATE TABLE IF NOT EXISTS tarefas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'executando',
+    progresso INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    mensagem TEXT DEFAULT '',
+    resultado TEXT DEFAULT '{}',
+    criado_por INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cv_hashes (
+    hash TEXT PRIMARY KEY,
+    candidato_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_indic_para ON indicacoes(para_user_id);
 CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
 CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);

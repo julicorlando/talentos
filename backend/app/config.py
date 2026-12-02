@@ -48,6 +48,7 @@ class Config:
     MAX_CV_MB = int(os.environ.get("MAX_CV_MB", "5"))
     MAX_ZIP_MB = int(os.environ.get("MAX_ZIP_MB", "100"))
     MAX_ZIP_ARQUIVOS = int(os.environ.get("MAX_ZIP_ARQUIVOS", "300"))
+    MAX_EMAIL_MENSAGENS = int(os.environ.get("MAX_EMAIL_MENSAGENS", "5000"))
 
     # Cidade-sede e cidades próximas (usadas na triagem)
     CIDADE_SEDE = os.environ.get("CIDADE_SEDE", "Carpina")
