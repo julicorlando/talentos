@@ -70,6 +70,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; }
 .span-2 { grid-column: span 2; }
+.span-3 { grid-column: 1 / -1; }
 @media (max-width: 760px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } .span-2 { grid-column: auto; } }
 
 /* ------------------------------------------------ faixa de cores (assinatura) */
