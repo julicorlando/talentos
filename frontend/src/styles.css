@@ -349,3 +349,5 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .item-usuario.on { border-color: var(--petroleo); background: #f0f8f7; }
 .item-usuario input { width: 18px; height: 18px; accent-color: var(--petroleo); flex: none; }
 .contador { margin-left: auto; background: var(--laranja); color: #fff; border-radius: 999px; font-size: .72rem; min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 6px; }
+.lista-analise { margin: 0; padding-left: 18px; }
+.lista-analise li { margin: 2px 0; }

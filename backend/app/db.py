@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS candidatos (
     pcd INTEGER NOT NULL DEFAULT 0,
     linkedin TEXT DEFAULT '',
     no_banco INTEGER NOT NULL DEFAULT 1,
+    receber_avisos INTEGER NOT NULL DEFAULT 1,
     cv_arquivo TEXT,
     cv_nome_original TEXT,
     cv_enviado_em TEXT,
@@ -173,6 +174,19 @@ CREATE TABLE IF NOT EXISTS indicacoes (
     UNIQUE (candidato_id, para_user_id)
 );
 
+CREATE TABLE IF NOT EXISTS configuracoes (
+    chave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS avisos_enviados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    vaga_id INTEGER REFERENCES vagas(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_avisos_cand ON avisos_enviados(candidato_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_indic_para ON indicacoes(para_user_id);
 CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
 CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);
@@ -253,7 +267,8 @@ def _migrar(conn):
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
         "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0")],
         "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
-                       ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER")],
+                       ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER"),
+                       ("receber_avisos", "INTEGER NOT NULL DEFAULT 1")],
     }
     for tabela, cols in novas.items():
         existentes = _colunas(conn, tabela)

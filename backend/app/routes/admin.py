@@ -4,7 +4,7 @@ import string
 
 from flask import Blueprint, current_app, g, jsonify, request
 
-from .. import mailer
+from .. import avisos, mailer
 from ..db import agora, q, x
 from ..security import auditar, erro, hash_senha, requer
 from ..servicos import caminho_cv
@@ -310,3 +310,22 @@ def testar_email():
                                     porta, seguranca)
     auditar("teste_smtp", "email", f"{'ok' if ok else 'falhou'}: {d.get('host') or current_app.config['SMTP_HOST']}")
     return jsonify({"ok": ok, "etapas": etapas, "destino": g.user["email"]})
+
+
+
+# ------------------------------------------------------------------ avisos de currículo desatualizado
+@bp.get("/avisos")
+@requer("admin")
+def get_avisos():
+    ultimos = q("""SELECT v.id, v.titulo, COUNT(a.id) AS total, MAX(a.created_at) AS ultimo FROM avisos_enviados a
+                   JOIN vagas v ON v.id = a.vaga_id GROUP BY v.id ORDER BY ultimo DESC LIMIT 10""")
+    return jsonify({"config": avisos.config(), "desatualizados": avisos.desatualizados_total(), "ultimos": ultimos,
+                    "ia_ativa": bool(current_app.config.get("ANTHROPIC_API_KEY")) and current_app.config.get("ANALISE_IA")})
+
+
+@bp.put("/avisos")
+@requer("admin")
+def put_avisos():
+    cfg = avisos.salvar_config(request.get_json(silent=True) or {})
+    auditar("config_avisos", "avisos", str(cfg))
+    return jsonify({"config": cfg, "desatualizados": avisos.desatualizados_total()})

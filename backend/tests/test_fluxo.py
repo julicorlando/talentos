@@ -201,7 +201,7 @@ def test_analise_e_importacao(app):
     pdf = pdf_cv(CV)
     a = analisar(extrair_texto(pdf))
     assert a["tem_texto"] and a["email"] == "jose.carlos@email.com"
-    assert a["nome"] == "Jose Carlos Da Silva", a["nome"]
+    assert a["nome"] == "Jose Carlos da Silva", a["nome"]
     assert a["cidade"] == "Carpina" and a["escolaridade"] == "medio"
     assert "Caixa / Operador(a)" in a["areas"] and "Estoque / Logística" in a["areas"]
     assert "excel" in a["habilidades"] and a["anos_experiencia"] >= 6
@@ -228,7 +228,7 @@ def test_analise_e_importacao(app):
     r = mkt.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
                  data={"arquivo": (io.BytesIO(pdf), "Curriculo_Jose.pdf")})
     assert r.status_code == 200, r.json
-    assert r.json["status"] == "criado" and r.json["nome"] == "Jose Carlos Da Silva"
+    assert r.json["status"] == "criado" and r.json["nome"] == "Jose Carlos da Silva"
     assert r.json["cidade"] == "Carpina" and "Caixa / Operador(a)" in r.json["areas"]
     # reimportar o mesmo e-mail atualiza
     r = mkt.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
@@ -350,3 +350,71 @@ def test_disponibilizar_cv(app):
     assert lst[0]["visto_em"]
     adm.delete(f"/api/recrutamento/indicacoes/{lst[0]['id']}", headers=H)
     assert loj.get(f"/api/recrutamento/candidatos/{cid}").status_code == 404
+
+
+def _candidato(app, email, nome, areas, cidade="Carpina"):
+    c = app.test_client()
+    r = c.post("/api/auth/cadastro", headers=H, json={"nome": nome, "email": email, "senha": "senha123", "consentimento": True})
+    c.post("/api/auth/verificar", headers=H, json={"desafio": r.json["desafio"], "codigo": ultimo_codigo(app, email)})
+    c.put("/api/candidato/perfil", headers=H, json={"telefone": "81999990000", "cidade": cidade, "escolaridade": "medio",
+                                                    "area_ids": areas, "habilidades": "caixa, atendimento"})
+    return c
+
+
+def test_aviso_curriculo_desatualizado(app):
+    from app.db import connect
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    caixa = areas["Caixa / Operador(a)"]
+    velho = _candidato(app, "velho@ex.com", "Carlos Antigo", [caixa])
+    _candidato(app, "novo@ex.com", "Bia Recente", [caixa])
+    _candidato(app, "outro@ex.com", "Outra Área", [areas["Tecnologia"]])
+    sair = _candidato(app, "sair@ex.com", "Sem Aviso", [caixa])
+    con = connect(app.config["DATABASE_PATH"])
+    con.execute("UPDATE candidatos SET updated_at = '2025-01-01T00:00:00Z' WHERE user_id IN "
+                "(SELECT id FROM users WHERE email IN ('velho@ex.com','outro@ex.com','sair@ex.com'))")
+    con.commit(); con.close()
+    sair.put("/api/candidato/perfil", headers=H, json={"receber_avisos": False})
+    con = connect(app.config["DATABASE_PATH"])
+    con.execute("UPDATE candidatos SET updated_at = '2025-01-01T00:00:00Z' WHERE user_id = (SELECT id FROM users WHERE email='sair@ex.com')")
+    con.commit(); con.close()
+
+    cfg = adm.put("/api/admin/avisos", headers=H, json={"ativo": True, "meses": 6, "intervalo_dias": 30, "score_min": 50}).json
+    assert cfg["desatualizados"] == 2  # velho e outro (sair pediu para não receber)
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Operador de caixa", "area_id": caixa}).json
+    assert v["avisos_enviados"] == 1
+    avisos = [m for m in app.extensions["outbox"] if m["assunto"].startswith("Nova vaga")]
+    assert [m["para"] for m in avisos] == ["velho@ex.com"]
+    # não repete dentro do intervalo
+    v2 = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Caixa 2", "area_id": caixa}).json
+    assert v2["avisos_enviados"] == 0
+    # link "meu currículo continua atual" e descadastro
+    import re as _re
+    token = _re.search(r"t=([\w\-.]+)", avisos[0]["texto"]).group(1)
+    anon = app.test_client()
+    assert anon.post("/api/publico/aviso", headers=H, json={"acao": "confirmar", "t": token}).json["ok"]
+    assert anon.post("/api/publico/aviso", headers=H, json={"acao": "sair", "t": token}).json["ok"]
+    assert anon.post("/api/publico/aviso", headers=H, json={"acao": "sair", "t": "x"}).status_code == 400
+    assert adm.get("/api/admin/avisos").json["desatualizados"] == 1
+
+
+def test_analise_ia_mock(app, monkeypatch):
+    import io
+    from app import analise_ia
+    app.config["ANTHROPIC_API_KEY"] = "teste"
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(pdf_cv(CV)), "x.pdf")})
+    uid = r.json["candidato_id"]
+    monkeypatch.setattr(analise_ia, "_chamar", lambda cfg, prompt: {
+        "nome": "José Carlos da Silva", "areas": ["Caixa / Operador(a)", "Área Inventada"], "setores_sugeridos": ["Estacionamento"],
+        "escolaridade": "medio", "resumo_ia": "Operador de caixa experiente.", "pontos_fortes": ["Pontualidade"],
+        "anos_experiencia": 7, "habilidades": ["caixa", "pdv"]})
+    with app.app_context():
+        analise_ia.processar(app, uid)
+    c = adm.get(f"/api/recrutamento/candidatos/{uid}").json
+    assert c["nome"] == "José Carlos da Silva" and c["cv_analise"]["metodo"] == "ia"
+    assert c["cv_analise"]["areas"] == ["Caixa / Operador(a)"] and c["cv_analise"]["setores_sugeridos"] == ["Estacionamento"]
+    assert adm.get("/api/recrutamento/banco?setor=Estacionamento").json["total"] == 1

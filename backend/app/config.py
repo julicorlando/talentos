@@ -57,6 +57,11 @@ class Config:
         "Limoeiro,Buenos Aires,Vicência,Glória do Goitá,Chã de Alegria,Aliança",
     ).split(",") if c.strip()]
 
+    # Análise inteligente com IA (opcional): defina ANTHROPIC_API_KEY para ativar
+    ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+    ANALISE_IA = _bool("ANALISE_IA", True)
+    ANALISE_IA_MODELO = os.environ.get("ANALISE_IA_MODELO", "claude-haiku-5-5")
+
     TESTING = _bool("TESTING", False)
 
 

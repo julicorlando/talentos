@@ -9,6 +9,7 @@ import AreaInterno from './pages/interno/Interno'
 import AreaLojista from './pages/lojista/Lojista'
 import { Cadastro, Entrar, Recuperar, TrocarSenhaObrigatoria } from './pages/public/Auth'
 import Home, { Vagas } from './pages/public/Home'
+import Aviso from './pages/public/Aviso'
 import Privacidade from './pages/public/Privacidade'
 import Vaga from './pages/public/Vaga'
 
@@ -42,6 +43,7 @@ export default function App() {
   else if (path === '/vagas') pagina = <Vagas />
   else if ((m = casar('/vagas/:id', path))) pagina = <Vaga id={m.id} />
   else if (path === '/privacidade') pagina = <Privacidade />
+  else if (path === '/aviso') pagina = <Aviso />
   else if (path === '/entrar') { pagina = <SoVisitante><Entrar /></SoVisitante>; rodape = false }
   else if (path === '/cadastro') { pagina = <SoVisitante><Cadastro /></SoVisitante>; rodape = false }
   else if (path === '/recuperar') { pagina = <Recuperar />; rodape = false }

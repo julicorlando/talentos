@@ -97,7 +97,7 @@ export function VagasGestao({ base }) {
         </div>
       )}
       {editando && <VagaForm vaga={editando === 'nova' ? null : editando} onFechar={() => setEditando(null)}
-        onSalvo={() => { setEditando(null); toast('Vaga salva.'); recarregar() }} />}
+        onSalvo={(r) => { setEditando(null); toast(r?.avisos_enviados ? `Vaga salva. ${r.avisos_enviados} candidato(s) com currículo desatualizado foram avisados por e-mail.` : 'Vaga salva.'); recarregar() }} />}
     </>
   )
 }
@@ -111,6 +111,7 @@ export function VagaCandidatos({ id, base }) {
   const [aberto, setAberto] = useState(null)
   const [editando, setEditando] = useState(false)
   const [compartilhar, setCompartilhar] = useState(false)
+  const { dados: avisos, recarregar: recarregarAvisos } = useDados(() => (usuario.role === 'admin' ? api.get(`/recrutamento/vagas/${id}/avisos`) : Promise.resolve(null)), [id])
   if (carregando && !dados) return <Carregando />
   if (erro) return <Alerta>{erro}</Alerta>
   const { vaga, candidatos } = dados
@@ -131,6 +132,9 @@ export function VagaCandidatos({ id, base }) {
         <div><div className="row" style={{ gap: 10 }}><h1>{vaga.titulo}</h1>{vaga.pcd && <SeloPcD grande />}</div><div className="muted">{vaga.loja_nome || 'Administração'} · {vaga.area_nome || 'Sem área'} · <Status valor={vaga.status} label={vaga.status} /></div></div>
         <span className="spacer" />
         {vaga.status === 'aberta' && <button className="btn sec" onClick={() => setCompartilhar(true)}>Compartilhar</button>}
+        {vaga.status === 'aberta' && avisos?.pendentes > 0 && <button className="btn sec" title="Candidatos compatíveis com currículo desatualizado"
+          onClick={async () => { const r = await api.post(`/recrutamento/vagas/${id}/avisos`); toast(`${r.enviados} candidato(s) avisado(s) por e-mail.`); recarregarAvisos() }}>
+          Avisar banco ({avisos.pendentes})</button>}
         <Link to={`${base}/banco?vaga_id=${vaga.id}`} className="btn sec">Buscar no banco de talentos</Link>
         {podeEditar && <button className="btn" onClick={() => setEditando(true)}>Editar vaga</button>}
       </div>
@@ -239,7 +243,7 @@ export function BancoTalentos({ query }) {
   const { usuario, opcoes } = useAuth()
   const admin = usuario.role === 'admin'
   const [f, setF] = useState({ q: '', area: '', escolaridade: '', turno: '', cidade: '', disponibilidade_imediata: false,
-    primeiro_emprego: false, pcd: false, com_cv: false, origem: '', vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
+    primeiro_emprego: false, pcd: false, com_cv: false, origem: '', setor: '', meu_setor: false, vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
   const [pagina, setPagina] = useState(1)
   const [aberto, setAberto] = useState(null)
   const fAtrasado = useAtraso(f)
@@ -265,6 +269,9 @@ export function BancoTalentos({ query }) {
           <Campo label="Escolaridade mínima"><select className="input" value={f.escolaridade} onChange={set('escolaridade')}><option value="">Qualquer</option>{opcoes?.escolaridades.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Turno"><select className="input" value={f.turno} onChange={set('turno')}><option value="">Qualquer</option>{opcoes?.turnos.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Cidade"><input className="input" value={f.cidade} onChange={set('cidade')} /></Campo>
+          {usuario.role === 'interno'
+            ? <Campo label="Setor"><label className="check" style={{ marginTop: 10 }}><input type="checkbox" checked={f.meu_setor} onChange={set('meu_setor')} />Só sugeridos para {usuario.loja_nome}</label></Campo>
+            : <Campo label="Setor sugerido pela análise"><select className="input" value={f.setor} onChange={set('setor')}><option value="">Qualquer</option>{opcoes?.setores?.map((x) => <option key={x}>{x}</option>)}</select></Campo>}
           <Campo label="Origem"><select className="input" value={f.origem} onChange={set('origem')}><option value="">Todos</option><option value="cadastro">Cadastrados no site</option><option value="importado">Importados de PDF</option></select></Campo>
           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', paddingBottom: 8 }}>
             <label className="check"><input type="checkbox" checked={f.disponibilidade_imediata} onChange={set('disponibilidade_imediata')} />Disponível já</label>
@@ -286,7 +293,7 @@ export function BancoTalentos({ query }) {
                   <tr key={c.id} className="clicavel" onClick={() => setAberto(c.id)}>
                     {f.vaga_id && <td><Score valor={c.score} motivos={c.motivos} /></td>}
                     <td><b>{c.nome}</b>{c.importado && <span className="tag amarelo" style={{ marginLeft: 6 }}>PDF</span>}<div className="small muted">{c.cidade}{c.bairro ? ` · ${c.bairro}` : ''}</div></td>
-                    <td className="small">{c.areas.join(', ')}</td>
+                    <td className="small">{c.areas.join(', ')}{c.setores_sugeridos?.length > 0 && <div className="tags" style={{ marginTop: 4 }}>{c.setores_sugeridos.map((x) => <span key={x} className="tag amarelo">{x}</span>)}</div>}</td>
                     <td className="small">{c.escolaridade_label}</td>
                     <td className="small">{c.turnos_lista.join(', ')}</td>
                     <td style={{ minWidth: 90 }}><div className="small">{c.completude}%{c.tem_cv ? ' · PDF' : ''}</div><div className="progresso" style={{ height: 5 }}><i style={{ width: c.completude + '%' }} /></div></td>
@@ -307,26 +314,36 @@ export function BancoTalentos({ query }) {
 }
 
 // ------------------------------------------------------------------ análise automática do PDF
-export function AnaliseCV({ analise, titulo = 'Análise automática do currículo (PDF)' }) {
+export function AnaliseCV({ analise, titulo = 'Análise completa do currículo (PDF)' }) {
   const { opcoes } = useAuth()
   if (!analise) return null
   const esc = opcoes?.escolaridades.find((e) => e.valor === analise.escolaridade)?.label
+  const lista = (itens) => <ul className="lista-analise">{itens.map((i) => <li key={i}>{i}</li>)}</ul>
   return (
     <div className="analise">
       <div className="row" style={{ marginBottom: 10 }}>
         <span className="marca-ia" aria-hidden="true" />
-        <b>{titulo}</b>
+        <b>{titulo}</b><span className="spacer" />
+        <span className={'tag ' + (analise.metodo === 'ia' ? 'teal' : '')}>{analise.metodo === 'ia' ? 'Análise com IA' : 'Análise automática'}</span>
       </div>
-      {!analise.tem_texto ? <Alerta tipo="aviso">{analise.aviso}</Alerta> : (
+      {!analise.tem_texto ? <Alerta tipo="aviso">{analise.aviso}</Alerta> : (<>
+        {analise.resumo_ia && <p style={{ margin: '0 0 12px' }}>{analise.resumo_ia}</p>}
         <dl className="dl">
+          {analise.nome && <><dt>Nome identificado</dt><dd>{analise.nome}</dd></>}
+          {analise.setores_sugeridos?.length > 0 && <><dt>Setores sugeridos</dt><dd><div className="tags">{analise.setores_sugeridos.map((a) => <span key={a} className="tag amarelo">{a}</span>)}</div></dd></>}
           {analise.areas?.length > 0 && <><dt>Áreas identificadas</dt><dd><div className="tags">{analise.areas.map((a) => <span key={a} className="tag teal">{a}</span>)}</div></dd></>}
-          {esc && <><dt>Escolaridade detectada</dt><dd>{esc}</dd></>}
+          {analise.objetivo && <><dt>Objetivo</dt><dd>{analise.objetivo}</dd></>}
+          {esc && <><dt>Escolaridade</dt><dd>{esc}</dd></>}
           {analise.anos_experiencia > 0 && <><dt>Experiência estimada</dt><dd>≈ {String(analise.anos_experiencia).replace('.', ',')} ano(s)</dd></>}
+          {analise.experiencias?.length > 0 && <><dt>Experiências</dt><dd>{lista(analise.experiencias)}</dd></>}
+          {analise.cursos?.length > 0 && <><dt>Cursos</dt><dd>{lista(analise.cursos)}</dd></>}
+          {analise.idiomas?.length > 0 && <><dt>Idiomas</dt><dd>{analise.idiomas.join(', ')}</dd></>}
+          {analise.pontos_fortes?.length > 0 && <><dt>Pontos fortes</dt><dd>{lista(analise.pontos_fortes)}</dd></>}
           {analise.cidade && <><dt>Cidade citada</dt><dd>{analise.cidade}</dd></>}
           {analise.cnh && <><dt>CNH</dt><dd>Mencionada no currículo</dd></>}
           {analise.habilidades?.length > 0 && <><dt>Habilidades</dt><dd><div className="tags">{analise.habilidades.map((h) => <span key={h} className="tag">{h}</span>)}</div></dd></>}
         </dl>
-      )}
+      </>)}
     </div>
   )
 }

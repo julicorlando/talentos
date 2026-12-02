@@ -6,8 +6,8 @@ from flask import Blueprint, current_app, g, jsonify, request, send_file
 
 from ..db import agora, q, x
 from ..security import auditar, confere_senha, erro, fecha_sessao, requer
-from ..analise_cv import analisar, extrair_texto
-from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, aplica_analise_ao_perfil,
+from ..analise_cv import extrair_texto
+from ..servicos import (CAMPOS_BOOL, CAMPOS_PERFIL, LIMITES, SQL_VAGA, STATUS_LABEL, agendar_ia, analisar_cv, aplica_analise_ao_perfil,
                         areas_do_candidato, caminho_cv, carrega_candidato, formata_vaga)
 from ..triagem import calcula
 
@@ -85,12 +85,13 @@ def enviar_cv():
         out.write(dados)
     original = os.path.basename(f.filename)[:120]
     texto = extrair_texto(dados)
-    analise = analisar(texto)
+    analise = analisar_cv(texto, original)
     x("""UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, cv_texto = ?, cv_analise = ?,
          updated_at = ? WHERE user_id = ?""",
       (nome, original, agora(), texto, json.dumps(analise, ensure_ascii=False), agora(), uid))
     aplica_analise_ao_perfil(uid, analise)
     recalcula_scores(uid)
+    agendar_ia(uid)
     if antigo and antigo["cv_arquivo"]:
         try:
             os.remove(caminho_cv(antigo["cv_arquivo"]))
@@ -220,3 +221,10 @@ def sugeridas():
         out.append(fv)
     out.sort(key=lambda v: -v["aderencia"])
     return jsonify(out[:6])
+
+
+@bp.post("/confirmar-atual")
+@requer("candidato")
+def confirmar_atual():
+    x("UPDATE candidatos SET updated_at = ? WHERE user_id = ?", (agora(), g.user["id"]))
+    return jsonify(carrega_candidato(g.user["id"]))

@@ -8,12 +8,12 @@ import secrets
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from .. import mailer
+from .. import avisos, mailer
 
-from ..analise_cv import analisar, extrair_texto
+from ..analise_cv import extrair_texto
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
 from ..security import auditar, erro, requer
-from ..servicos import (SQL_VAGA, STATUS_LABEL, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
+from ..servicos import (SQL_VAGA, STATUS_LABEL, agendar_ia, analisar_cv, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
                         carrega_candidato, formata_candidato, formata_vaga)
 from ..triagem import calcula, norm
 
@@ -114,7 +114,10 @@ def criar_vaga():
     cols = ", ".join(dados)
     vid = x(f"INSERT INTO vagas ({cols}) VALUES ({', '.join('?' * len(dados))})", tuple(dados.values()))
     auditar("vaga_criada", f"vaga:{vid}", dados["titulo"])
-    return jsonify(formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True)))
+    out = formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True))
+    if dados["status"] == "aberta":
+        out["avisos_enviados"] = avisos.disparar(vid)
+    return jsonify(out)
 
 
 @bp.put("/vagas/<int:vid>")
@@ -139,7 +142,26 @@ def editar_vaga(vid):
         score, _ = calcula(c, areas_do_candidato(c["candidato_id"]), nova)
         x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, c["id"]))
     auditar("vaga_editada", f"vaga:{vid}", ", ".join(k for k in dados if k != "updated_at"))
-    return jsonify(formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True)))
+    out = formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True))
+    if dados.get("status") == "aberta" and v["status"] != "aberta":  # vaga reaberta
+        out["avisos_enviados"] = avisos.disparar(vid)
+    return jsonify(out)
+
+
+@bp.get("/vagas/<int:vid>/avisos")
+@requer("admin")
+def previa_avisos(vid):
+    vaga, lista = avisos.destinatarios(vid)
+    enviados = q("SELECT COUNT(*) n FROM avisos_enviados WHERE vaga_id = ?", (vid,), one=True)["n"]
+    return jsonify({"pendentes": len(lista), "enviados": enviados, "config": avisos.config()})
+
+
+@bp.post("/vagas/<int:vid>/avisos")
+@requer("admin")
+def enviar_avisos(vid):
+    n = avisos.disparar(vid, forcar=True)
+    auditar("avisos_vaga", f"vaga:{vid}", f"{n} e-mail(s)")
+    return jsonify({"enviados": n})
 
 
 @bp.delete("/vagas/<int:vid>")
@@ -229,6 +251,10 @@ def _busca_banco():
     if a.get("com_cv") == "1":
         sql += " AND cd.cv_arquivo IS NOT NULL"
     rows = q(sql + " ORDER BY cd.updated_at DESC LIMIT 2000", params)
+    setor = a.get("setor") or ""
+    if a.get("meu_setor") == "1" and g.user.get("loja_id"):
+        r = q("SELECT nome FROM lojas WHERE id = ? AND tipo = 'setor'", (g.user["loja_id"],), one=True)
+        setor = r["nome"] if r else setor
 
     esc_min = ESCOLARIDADE_NIVEL.get(a.get("escolaridade") or "", -1)
     termos = [norm(t) for t in (a.get("q") or "").split() if t.strip()]
@@ -244,6 +270,8 @@ def _busca_banco():
                                   ("nome", "habilidades", "resumo", "experiencias", "curso", "cidade", "bairro", "cv_texto")))
             if not all(t in texto for t in termos):
                 continue
+        if setor and setor not in (json.loads(r.get("cv_analise") or "{}").get("setores_sugeridos") or []):
+            continue
         areas = areas_do_candidato(r["id"])
         item = formata_candidato(r, areas)
         if vaga:
@@ -268,7 +296,8 @@ def banco():
     por = 30
     resumo = [{k: i.get(k) for k in ("id", "nome", "cidade", "bairro", "areas", "escolaridade_label", "turnos_lista",
                                      "completude", "tem_cv", "disponibilidade_imediata", "primeiro_emprego", "pcd",
-                                     "score", "motivos", "updated_at", "resumo", "importado")} for i in out]
+                                     "score", "motivos", "updated_at", "resumo", "importado")} | {
+                  "setores_sugeridos": (i.get("cv_analise") or {}).get("setores_sugeridos", [])} for i in out]
     return jsonify({"total": len(out), "pagina": pagina, "por_pagina": por,
                     "itens": resumo[(pagina - 1) * por: pagina * por]})
 
@@ -354,7 +383,7 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
     if not dados.startswith(b"%PDF-"):
         raise ErroImportacao("O arquivo não é um PDF.")
     texto = extrair_texto(dados)
-    analise = analisar(texto)
+    analise = analisar_cv(texto, nome_arquivo or "")
     analise_json = json.dumps(analise, ensure_ascii=False)
     nome = analise.get("nome") or _nome_do_arquivo(nome_arquivo) or "Candidato sem nome"
     email = analise.get("email") or ""
@@ -403,6 +432,8 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
             if not q("SELECT 1 FROM candidaturas WHERE vaga_id = ? AND candidato_id = ?", (vaga_id, uid), one=True):
                 x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
                   (vaga_id, uid, score, now, now))
+    if status != "ja_cadastrado":
+        agendar_ia(uid)
     auditar("importou_cv", f"candidato:{uid}", f"{status}: {original}")
     c = carrega_candidato(uid)
     return {"status": status, "candidato_id": uid, "nome": c["nome"],
@@ -481,14 +512,15 @@ def importar_zip():
 @requer("admin")
 def reanalisar_todos():
     n = 0
-    for c in q("SELECT user_id, cv_arquivo FROM candidatos WHERE cv_arquivo IS NOT NULL"):
+    for c in q("SELECT user_id, cv_arquivo, cv_nome_original FROM candidatos WHERE cv_arquivo IS NOT NULL"):
         try:
             with open(caminho_cv(c["cv_arquivo"]), "rb") as fh:
                 texto = extrair_texto(fh.read())
         except OSError:
             continue
         x("UPDATE candidatos SET cv_texto = ?, cv_analise = ? WHERE user_id = ?",
-          (texto, json.dumps(analisar(texto), ensure_ascii=False), c["user_id"]))
+          (texto, json.dumps(analisar_cv(texto, c.get("cv_nome_original") or ""), ensure_ascii=False), c["user_id"]))
+        agendar_ia(c["user_id"])
         n += 1
     for cd in q("SELECT c.id, c.candidato_id, v.* FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id"):
         cand = q("SELECT * FROM candidatos WHERE user_id = ?", (cd["candidato_id"],), one=True)

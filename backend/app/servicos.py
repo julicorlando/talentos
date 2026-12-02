@@ -13,8 +13,8 @@ STATUS_LABEL = dict(STATUS_CANDIDATURA)
 
 CAMPOS_PERFIL = ["telefone", "whatsapp", "cidade", "bairro", "escolaridade", "curso", "resumo", "experiencias",
                  "habilidades", "turnos", "pretensao_salarial", "disponibilidade_imediata", "primeiro_emprego",
-                 "pcd", "linkedin", "no_banco"]
-CAMPOS_BOOL = {"whatsapp", "disponibilidade_imediata", "primeiro_emprego", "pcd", "no_banco"}
+                 "pcd", "linkedin", "no_banco", "receber_avisos"]
+CAMPOS_BOOL = {"whatsapp", "disponibilidade_imediata", "primeiro_emprego", "pcd", "no_banco", "receber_avisos"}
 LIMITES = {"resumo": 2000, "experiencias": 5000, "habilidades": 1000, "curso": 200, "linkedin": 300,
            "telefone": 30, "cidade": 80, "bairro": 80, "pretensao_salarial": 60}
 
@@ -110,5 +110,31 @@ def opcoes():
         "tipos_contrato": [{"valor": k, "label": v} for k, v in TIPOS_CONTRATO],
         "status_candidatura": [{"valor": k, "label": v} for k, v in STATUS_CANDIDATURA],
         "areas": q("SELECT id, nome FROM areas WHERE ativo = 1 ORDER BY nome"),
+        "setores": [r["nome"] for r in q("SELECT nome FROM lojas WHERE tipo = 'setor' AND ativo = 1 ORDER BY nome")],
         "cidade_sede": current_app.config["CIDADE_SEDE"],
     }
+
+
+def analisar_cv(texto, nome_arquivo=""):
+    """Análise completa por regras (imediata). A IA, se configurada, é agendada à parte via agendar_ia()."""
+    from .analise_cv import analisar
+    setores = [r["nome"] for r in q("SELECT nome FROM lojas WHERE tipo = 'setor' AND ativo = 1")]
+    return analisar(texto, nome_arquivo, setores)
+
+
+def agendar_ia(uid):
+    from flask import current_app
+    from .analise_ia import agendar
+    agendar(current_app._get_current_object(), uid)
+
+
+def recalcula_candidaturas(uid):
+    """Recalcula a aderência de todas as candidaturas abertas de um candidato."""
+    from .db import x
+    from .triagem import calcula
+    cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
+    areas = areas_do_candidato(uid)
+    for c in q("""SELECT c.id AS cid, v.* FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id
+                  WHERE c.candidato_id = ? AND v.status != 'encerrada'""", (uid,)):
+        score, _ = calcula(cand, areas, c)
+        x("UPDATE candidaturas SET score = ? WHERE id = ?", (score, c["cid"]))

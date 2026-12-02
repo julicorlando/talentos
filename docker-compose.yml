@@ -20,6 +20,8 @@ services:
       - MAIL_FROM=${MAIL_FROM:-Banco de Talentos Shopping Carpina <talentos@shoppingcarpina.com.br>}
       - SESSION_HOURS=${SESSION_HOURS:-12}
       - MAX_CV_MB=${MAX_CV_MB:-5}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANALISE_IA_MODELO=${ANALISE_IA_MODELO:-claude-haiku-5-5}
     volumes:
       - talentos-dados:/data
 

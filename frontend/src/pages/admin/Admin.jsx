@@ -19,7 +19,7 @@ export default function AreaAdmin() {
     { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
     { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
     { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
-    { to: '/admin/email', label: 'E-mail (SMTP)', icone: <Icone d={ICONES.email} /> },
+    { to: '/admin/email', label: 'E-mails e avisos', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/conta', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
   ]
   let pagina = <VisaoGeral />
@@ -214,7 +214,7 @@ function Areas() {
 }
 
 // ------------------------------------------------------------------ auditoria
-const ACOES = { login: 'Login', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
+const ACOES = { login: 'Login', config_avisos: 'Configurou avisos', avisos_vaga: 'Enviou avisos da vaga', disponibilizou_cv: 'Disponibilizou currículo', removeu_acesso_cv: 'Removeu acesso a currículo', teste_smtp: 'Teste de e-mail', importou_zip: 'Importou ZIP', importou_cv: 'Importou PDF', reanalisou_cvs: 'Reanalisou PDFs', visualizou_perfil: 'Visualizou perfil', baixou_cv: 'Abriu currículo', busca_banco: 'Busca no banco', exportou_csv: 'Exportou CSV',
   status_candidatura: 'Mudou situação', vaga_criada: 'Criou vaga', vaga_editada: 'Editou vaga', vaga_excluida: 'Excluiu vaga', usuario_criado: 'Criou usuário',
   usuario_editado: 'Editou usuário', usuario_excluido: 'Excluiu usuário', senha_resetada: 'Gerou nova senha', loja_criada: 'Criou loja', loja_editada: 'Editou loja',
   loja_excluida: 'Excluiu loja', candidato_excluido: 'Excluiu candidato', candidato_editado: 'Editou candidato', conta_excluida_pelo_titular: 'Candidato excluiu a conta', trocou_senha: 'Trocou senha' }
@@ -265,7 +265,9 @@ function TesteEmail() {
   }
   return (
     <>
-      <div className="cabecalho"><h1>E-mail (SMTP)</h1></div>
+      <div className="cabecalho"><h1>E-mails e avisos</h1></div>
+      <AvisosConfig />
+      <h2 style={{ margin: '28px 0 6px', fontSize: '1.3rem' }}>Servidor de e-mail (SMTP)</h2>
       <p className="muted" style={{ maxWidth: 760 }}>Os candidatos recebem por e-mail o código de acesso, e a equipe recebe a senha provisória. Use o teste abaixo para conferir o envio — a mensagem vai para <b>{c.destino}</b>.</p>
       {c.somente_log && <Alerta tipo="aviso">MAIL_LOG_ONLY está ativo: os e-mails do sistema só aparecem nos logs. Desative em produção.</Alerta>}
       <div className="cartao" style={{ marginTop: 16 }}>
@@ -301,6 +303,43 @@ function TesteEmail() {
             ? <Alerta tipo="ok">E-mail enviado! Confira a caixa de entrada (e o spam) de {res.destino}.{alterado && ' Este servidor funcionou: atualize SMTP_HOST / SMTP_PORT / SMTP_SECURITY no Coolify e faça o redeploy.'}</Alerta>
             : <Alerta>O envio falhou na etapa marcada com ✗.</Alerta>}</div>
         </div>}
+      </div>
+    </>
+  )
+}
+
+function AvisosConfig() {
+  const toast = useToast()
+  const { dados, carregando, setDados } = useDados(() => api.get('/admin/avisos'))
+  if (carregando) return <Carregando />
+  const c = dados.config
+  const salvar = async (novo) => {
+    const r = await api.put('/admin/avisos', { ...c, ...novo })
+    setDados({ ...dados, ...r }); toast('Configuração salva.')
+  }
+  return (
+    <>
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Aviso automático de currículo desatualizado</h2></div>
+        <p className="muted" style={{ marginTop: 0 }}>Quando uma vaga é aberta, os candidatos <b>compatíveis com a vaga</b> (mesma área e aderência mínima) cujo currículo não é atualizado há algum tempo recebem um e-mail com o link da vaga, um botão para atualizar o currículo e outro para confirmar que ele continua atual. Todo e-mail tem link para parar de receber avisos.</p>
+        <label className="check" style={{ marginBottom: 14 }}><input type="checkbox" checked={c.ativo} onChange={(e) => salvar({ ativo: e.target.checked })} /><b>Enviar avisos automaticamente ao abrir vagas</b></label>
+        <div className="grid-3">
+          <Campo label="Considerar desatualizado após">
+            <div className="chips">{[3, 6, 12].map((m) => <button key={m} type="button" className={'chip ' + (c.meses === m ? 'on' : '')} onClick={() => salvar({ meses: m })}>{m} meses</button>)}</div></Campo>
+          <Campo label="Intervalo mínimo entre avisos" ajuda="Para a mesma pessoa, em dias."><select className="input" value={c.intervalo_dias} onChange={(e) => salvar({ intervalo_dias: e.target.value })}>
+            {[15, 30, 60, 90].map((d) => <option key={d} value={d}>{d} dias</option>)}</select></Campo>
+          <Campo label="Aderência mínima à vaga"><select className="input" value={c.score_min} onChange={(e) => salvar({ score_min: e.target.value })}>
+            {[40, 50, 60, 70].map((d) => <option key={d} value={d}>{d}%</option>)}</select></Campo>
+        </div>
+        <p className="small" style={{ marginBottom: 0 }}><b>{dados.desatualizados}</b> candidato(s) hoje com currículo desatualizado há mais de {c.meses} meses e que aceitam avisos.</p>
+        {dados.ultimos.length > 0 && <table className="tabela" style={{ marginTop: 12 }}><thead><tr><th>Últimos envios</th><th>E-mails</th><th>Data</th></tr></thead>
+          <tbody>{dados.ultimos.map((u) => <tr key={u.id}><td>{u.titulo}</td><td>{u.total}</td><td className="small">{dataHoraBR(u.ultimo)}</td></tr>)}</tbody></table>}
+      </div>
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-verde)' }} /><h2>Análise de currículos</h2></div>
+        {dados.ia_ativa
+          ? <Alerta tipo="ok">Análise com IA <b>ativa</b>: depois da leitura automática, cada currículo é revisado pela IA (nome próprio, experiências, áreas, setores sugeridos, resumo e pontos fortes).</Alerta>
+          : <Alerta tipo="info">Análise automática <b>por regras</b> ativa (lê o currículo inteiro: nome, contato, seções, experiências, cursos, idiomas, áreas e setores sugeridos). Para ativar a análise com IA, adicione a variável <code>ANTHROPIC_API_KEY</code> no Coolify e faça o redeploy.</Alerta>}
       </div>
     </>
   )

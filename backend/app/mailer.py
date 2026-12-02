@@ -213,3 +213,28 @@ def enviar_indicacao(para, nome, candidato, por, mensagem, link):
 <p><a href="{link}" style="display:inline-block;background:{TEAL};color:#fff;padding:10px 18px;border-radius:4px;text-decoration:none;font-weight:bold">Ver currículo</a></p>"""
     texto = f"{por} disponibilizou para você o currículo de {candidato}.\n{mensagem}\n{link}"
     enviar(para, f"Currículo disponibilizado para você: {candidato}", "Currículo indicado para você", corpo, texto)
+
+
+def montar_aviso_vaga(para, nome, vaga, loja, meses, url, token):
+    """Monta (sem enviar) o e-mail de nova vaga para candidato com currículo desatualizado."""
+    primeiro = (nome or "").split(" ")[0]
+    link_vaga = f"{url}/vagas/{vaga['id']}"
+    tempo = f"há cerca de {meses} {'mês' if meses == 1 else 'meses'}" if meses else "há algum tempo"
+    pcd = " (vaga PcD)" if vaga.get("pcd") else ""
+    botao = (f'display:inline-block;padding:11px 18px;border-radius:4px;text-decoration:none;font-weight:bold;margin:4px 6px 4px 0')
+    corpo = f"""<p>Olá, {primeiro}!</p>
+<p>Abrimos uma nova vaga que combina com o seu perfil:</p>
+<p style="font-size:19px;font-weight:bold;color:{NAVY};margin:6px 0 2px">{vaga['titulo']}{pcd}</p>
+<p style="color:#5b6478;margin:0 0 18px">{loja}</p>
+<p>Seu currículo no Banco de Talentos foi atualizado {tempo}. Para as lojas verem suas informações mais recentes,
+vale revisar seu perfil antes de se candidatar.</p>
+<p><a href="{link_vaga}" style="{botao};background:{TEAL};color:#fff">Ver a vaga</a>
+<a href="{url}/candidato" style="{botao};background:#EABC00;color:{NAVY}">Atualizar meu currículo</a></p>
+<p style="font-size:13px"><a href="{url}/aviso?acao=confirmar&t={token}" style="color:{TEAL}">Meu currículo continua atual</a></p>
+<p style="font-size:12px;color:#8a93a6;margin-top:24px">Você recebe este aviso porque está no Banco de Talentos do Shopping Carpina.
+<a href="{url}/aviso?acao=sair&t={token}" style="color:#8a93a6">Não quero mais receber avisos de vagas</a>.</p>"""
+    texto = (f"Nova vaga: {vaga['titulo']}{pcd} — {loja}\nVer a vaga: {link_vaga}\nAtualizar currículo: {url}/candidato\n"
+             f"Meu currículo continua atual: {url}/aviso?acao=confirmar&t={token}\n"
+             f"Não quero mais receber avisos: {url}/aviso?acao=sair&t={token}")
+    html = _layout("Nova vaga para você", corpo, url)
+    return (para, f"Nova vaga: {vaga['titulo']} — atualize seu currículo", html, texto)

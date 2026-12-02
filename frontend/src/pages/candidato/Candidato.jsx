@@ -7,6 +7,8 @@ import { Link, useRota } from '../../lib/router'
 import { VagaCard } from '../public/Home'
 import { AnaliseCV } from '../recrutamento/Recrutamento'
 
+const dias = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 86400000 : 0)
+
 export default function AreaCandidato() {
   const { usuario } = useAuth()
   const { path } = useRota()
@@ -54,6 +56,9 @@ function Perfil() {
     <form onSubmit={salvar}>
       <div className="cabecalho"><h1>Meu perfil</h1><span className="spacer" /><button className="btn" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar perfil'}</button></div>
 
+      {dias(dados.updated_at) > 90 && <div className="alerta aviso" style={{ marginBottom: 18 }}>
+        Seu currículo foi atualizado há cerca de <b>{Math.round(dias(dados.updated_at) / 30)} meses</b>. Revise seus dados e o PDF para as lojas verem suas informações mais recentes.
+        <div style={{ marginTop: 8 }}><button type="button" className="btn sm sec" onClick={async () => { setDados(await api.post('/candidato/confirmar-atual')); toast('Obrigado! Currículo confirmado como atual.') }}>Meu currículo continua atual</button></div></div>}
       <div className="cartao">
         <div className="row" style={{ marginBottom: 8 }}><b>Perfil {dados.completude}% completo</b><span className="spacer" />
           <span className="small muted">Perfis completos aparecem primeiro na triagem das lojas.</span></div>
@@ -123,7 +128,9 @@ function Perfil() {
         </div>
       </div>
 
-      <div className="cartao">
+      <div className="cartao" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <label className="check"><input type="checkbox" checked={!!f.receber_avisos} onChange={set('receber_avisos')} />
+          <span><b>Quero receber avisos de novas vagas por e-mail</b> quando abrir uma vaga compatível com meu perfil.</span></label>
         <label className="check"><input type="checkbox" checked={!!f.no_banco} onChange={set('no_banco')} />
           <span><b>Manter meu perfil no banco de talentos.</b> As lojas autorizadas poderão encontrar meu perfil mesmo sem candidatura a uma vaga específica.</span></label>
       </div>

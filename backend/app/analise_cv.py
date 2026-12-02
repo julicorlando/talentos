@@ -115,20 +115,153 @@ def _achar_termos(texto_norm, termos):
     return achados
 
 
-def _nome_provavel(texto):
-    for linha in texto.splitlines()[:12]:
-        l = linha.strip(" :•-\t")
-        if not l or len(l) > 60:
+def _contar_termos(texto_norm, termos):
+    total = 0
+    for t in termos:
+        total += len(re.findall(r"(?<![a-z0-9])" + re.escape(norm(t)) + r"(?![a-z0-9])", texto_norm))
+    return total
+
+
+# ----------------------------------------------------------------- nome próprio
+PARTICULAS = {"da", "de", "do", "das", "dos", "e", "d'"}
+NAO_NOME = ("curriculo", "curriculum", "vitae", "dados pessoais", "objetivo", "telefone", "endereco", "rua ", "avenida",
+            "av.", "bairro", "cidade", "estado civil", "solteir", "casad", "brasileir", "nascimento", "idade", " anos",
+            "cpf", "rg ", "e-mail", "email", "celular", "whatsapp", "experiencia", "formacao", "escolaridade",
+            "perfil", "resumo", "contato", "informacoes", "pessoais", "profissional", "habilidades", "cursos",
+            "linkedin", "cep", "pernambuco", "brasil", "assistente", "auxiliar", "vendedor", "operador", "gerente")
+
+
+def formata_nome(nome):
+    partes = []
+    for i, p in enumerate(nome.split()):
+        pl = p.lower()
+        partes.append(pl if i and pl in PARTICULAS else pl[:1].upper() + pl[1:])
+    return " ".join(partes)
+
+
+def _nome_provavel(texto, email="", nome_arquivo=""):
+    linhas = [l.strip(" :•-–\t|") for l in texto.splitlines()]
+    # 1) rótulo explícito "Nome: ..."
+    for l in linhas[:40]:
+        m = re.match(r"(?i)^nome(?: completo)?\s*[:\-]\s*(.+)$", l)
+        if m and 2 <= len(m.group(1).split()) <= 7:
+            return formata_nome(re.sub(r"[^A-Za-zÀ-ÿ' ]", " ", m.group(1)).strip())
+    # 2) melhor linha candidata no topo do documento
+    tokens_email = set(re.split(r"[._\-\d]+", email.split("@")[0].lower())) if email else set()
+    tokens_arquivo = set(norm(nome_arquivo).replace("_", " ").replace("-", " ").split())
+    melhor, melhor_pts = "", 0
+    for i, l in enumerate(linhas[:18]):
+        if not l or len(l) > 70:
             continue
-        ln = norm(l)
-        if any(p in ln for p in ("curriculo", "curriculum", "vitae", "dados pessoais", "objetivo", "@", "telefone", "endereco")):
+        ln = " " + norm(l) + " "
+        if any(p in ln for p in NAO_NOME) or "@" in l or re.search(r"\d", l):
             continue
         palavras = l.split()
-        if 2 <= len(palavras) <= 6 and all(re.fullmatch(r"[A-Za-zÀ-ÿ'.]+", p) for p in palavras):
-            return " ".join(p.capitalize() if p.isupper() or p.islower() else p for p in palavras)
-    return ""
+        if not 2 <= len(palavras) <= 7 or not all(re.fullmatch(r"[A-Za-zÀ-ÿ'.]+", p) for p in palavras):
+            continue
+        principais = [p for p in palavras if p.lower() not in PARTICULAS]
+        if len(principais) < 2 or not all(p[0].isupper() for p in principais):
+            continue
+        pts = 10 - i * 0.5
+        pts += 3 if l.isupper() else 0
+        tn = {norm(p) for p in principais}
+        pts += 6 * len(tn & tokens_email) + 3 * len(tn & tokens_arquivo)
+        if pts > melhor_pts:
+            melhor, melhor_pts = l, pts
+    return formata_nome(melhor) if melhor else ""
 
 
+# ----------------------------------------------------------------- seções do currículo
+SECOES = {
+    "objetivo": r"objetivo(s)?( profissional)?|resumo( profissional)?|perfil( profissional)?|sobre mim",
+    "experiencia": r"experi[eê]ncias?( profissionais| profissional)?|hist[oó]rico profissional|atua[cç][aã]o profissional",
+    "formacao": r"forma[cç][aã]o( acad[eê]mica)?|escolaridade|educa[cç][aã]o",
+    "cursos": r"cursos?( complementares| e certifica[cç][oõ]es| extracurriculares| profissionalizantes)?|certifica[cç][oõ]es|qualifica[cç][oõ]es",
+    "idiomas": r"idiomas?|l[ií]nguas?",
+    "habilidades": r"habilidades|compet[eê]ncias|conhecimentos|qualidades",
+}
+
+
+def separar_secoes(texto):
+    secoes, atual = {"topo": []}, "topo"
+    for linha in texto.splitlines():
+        l = linha.strip(" :•-–\t")
+        achou = None
+        if 0 < len(l) <= 45:
+            for nome, padrao in SECOES.items():
+                if re.fullmatch(r"(?i)(" + padrao + r")\s*:?", l):
+                    achou = nome
+                    break
+        if achou:
+            atual = achou
+            secoes.setdefault(atual, [])
+        else:
+            secoes.setdefault(atual, []).append(linha.strip())
+    return {k: "\n".join(v).strip() for k, v in secoes.items() if any(x.strip() for x in v)}
+
+
+def _itens(bloco, limite=12):
+    out = []
+    for l in (bloco or "").splitlines():
+        l = l.strip(" •-–*\t")
+        if 3 <= len(l) <= 160 and l not in out:
+            out.append(l)
+    return out[:limite]
+
+
+IDIOMAS = {"ingles": "Inglês", "espanhol": "Espanhol", "frances": "Francês", "italiano": "Italiano",
+           "alemao": "Alemão", "libras": "Libras", "mandarim": "Mandarim"}
+NIVEIS = r"(b[aá]sico|intermedi[aá]rio|avan[cç]ado|fluente|nativo|t[eé]cnico)"
+
+
+def _idiomas(texto):
+    out = []
+    for chave, nome in IDIOMAS.items():
+        m = re.search(r"(?i)" + chave.replace("e", "[eê]").replace("a", "[aã]") + r"[^\n]{0,25}?" + NIVEIS, texto) \
+            or re.search(r"(?i)" + NIVEIS + r"[^\n]{0,12}?" + chave.replace("e", "[eê]").replace("a", "[aã]"), texto)
+        if m:
+            out.append(f"{nome} ({norm(m.group(m.lastindex)).replace('basico', 'básico').replace('intermediario', 'intermediário').replace('avancado', 'avançado')})")
+        elif re.search(r"(?<![a-z])" + chave + r"(?![a-z])", norm(texto)):
+            out.append(nome)
+    return out
+
+
+def _experiencias(bloco):
+    out = []
+    for l in (bloco or "").splitlines():
+        if PERIODO_RE.search(l) or re.search(r"\b(19|20)\d{2}\b", l):
+            l = l.strip(" •-–*\t")
+            if 6 <= len(l) <= 160:
+                out.append(l)
+    return out[:10]
+
+
+# ----------------------------------------------------------------- setores internos do shopping
+SETORES_CHAVES = {
+    "Comercial": ["comercial", "vendas", "negociacao", "prospeccao", "atendimento ao cliente", "consultor", "representante",
+                  "locacao", "mall", "merchandising", "contratos", "relacionamento com cliente", "metas", "crm"],
+    "Marketing": ["marketing", "redes sociais", "midias sociais", "social media", "instagram", "design", "canva", "photoshop",
+                  "eventos", "comunicacao", "fotografia", "video", "trafego pago", "publicidade", "conteudo", "endomarketing"],
+    "Administrativo": ["administrativo", "financeiro", "contas a pagar", "contas a receber", "faturamento", "rh",
+                       "recursos humanos", "departamento pessoal", "contabil", "nota fiscal", "planilhas", "excel",
+                       "arquivo", "compras", "recepcao", "secretaria", "juridico", "tesouraria"],
+    "Estacionamento": ["estacionamento", "manobrista", "valet", "cancela", "operador de caixa", "caixa", "cobranca",
+                       "atendimento", "seguranca", "vigilante", "controlador de acesso", "portaria", "cnh", "orientador de trafego"],
+}
+
+
+def sugerir_setores(texto_norm, setores_existentes=None):
+    nomes = setores_existentes or list(SETORES_CHAVES)
+    pontos = {}
+    for s in nomes:
+        chaves = SETORES_CHAVES.get(s) or [norm(s)]
+        n = _contar_termos(texto_norm, chaves)
+        if n:
+            pontos[s] = n
+    return [s for s, n in sorted(pontos.items(), key=lambda kv: -kv[1]) if n >= 2][:2]
+
+
+# ----------------------------------------------------------------- tempo de experiência
 def _anos_experiencia(texto):
     hoje = date.today().year
     total, vistos = 0, set()
@@ -142,15 +275,17 @@ def _anos_experiencia(texto):
     return round(min(total, 40), 1)
 
 
-def analisar(texto: str) -> dict:
-    """Devolve um dicionário com o que foi detectado no currículo."""
+def analisar(texto: str, nome_arquivo: str = "", setores=None) -> dict:
+    """Análise completa por regras: lê o currículo inteiro, separa as seções e identifica o que importa."""
     tn = norm(texto)
-    resultado = {"tem_texto": len(tn) >= 150, "caracteres": len(texto)}
+    resultado = {"tem_texto": len(tn) >= 150, "caracteres": len(texto), "metodo": "regras"}
     if not resultado["tem_texto"]:
         resultado["aviso"] = "PDF sem texto legível (provavelmente escaneado ou imagem). Revise manualmente."
         return resultado
 
+    secoes = separar_secoes(texto)
     emails = [e for e in EMAIL_RE.findall(texto) if not e.lower().endswith((".png", ".jpg"))]
+    email = emails[0].lower() if emails else ""
     fones = []
     for ddd, p1, p2 in FONE_RE.findall(texto):
         n = f"({ddd}) {p1.replace(' ', '')}-{p2}"
@@ -163,30 +298,39 @@ def analisar(texto: str) -> dict:
         if m and (not cidade or m.start() < cidade[1]):
             cidade = (c, m.start())
     escolaridade = ""
-    for nivel, padroes in ESCOLARIDADE_REGRAS:
+    for nivel_, padroes in ESCOLARIDADE_REGRAS:
         if any(re.search(p, texto, re.I) or re.search(p, tn) for p in padroes):
-            escolaridade = nivel
+            escolaridade = nivel_
             break
 
+    # áreas: o que a pessoa FEZ (seção de experiência) pesa o dobro do restante do texto
+    exp_norm = norm(secoes.get("experiencia", ""))
     pontos_area = {}
     for area, chaves in AREAS_CHAVES.items():
-        achados = _achar_termos(tn, chaves)
-        if achados:
-            pontos_area[area] = len(achados)
+        n = _contar_termos(tn, chaves) + _contar_termos(exp_norm, chaves)
+        if n:
+            pontos_area[area] = n
     areas = [a for a, n in sorted(pontos_area.items(), key=lambda kv: -kv[1]) if n >= 2][:3]
     if not areas and pontos_area:
         areas = [max(pontos_area, key=pontos_area.get)]
 
+    objetivo = " ".join(secoes.get("objetivo", "").split())[:400]
     resultado.update({
-        "nome": _nome_provavel(texto),
-        "email": emails[0].lower() if emails else "",
+        "nome": _nome_provavel(texto, email, nome_arquivo),
+        "email": email,
         "telefone": fones[0] if fones else "",
         "cidade": cidade[0] if cidade else "",
         "escolaridade": escolaridade,
         "areas": areas,
+        "setores_sugeridos": sugerir_setores(tn, setores),
         "habilidades": _achar_termos(tn, HABILIDADES)[:20],
         "anos_experiencia": _anos_experiencia(texto),
+        "experiencias": _experiencias(secoes.get("experiencia", "")),
+        "cursos": _itens(secoes.get("cursos", ""), 10),
+        "idiomas": _idiomas(texto),
+        "objetivo": objetivo,
         "cnh": bool(re.search(r"\bcnh\b|habilita[cç][aã]o", tn)),
+        "secoes": sorted(k for k in secoes if k != "topo"),
     })
     return resultado
 
