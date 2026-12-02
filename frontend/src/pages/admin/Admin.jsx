@@ -19,6 +19,7 @@ export default function AreaAdmin() {
     { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
     { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
     { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
+    { to: '/admin/email', label: 'E-mail (SMTP)', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/conta', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
   ]
   let pagina = <VisaoGeral />
@@ -31,6 +32,7 @@ export default function AreaAdmin() {
   else if (path === '/admin/usuarios') pagina = <Usuarios />
   else if (path === '/admin/areas') pagina = <Areas />
   else if (path === '/admin/auditoria') pagina = <Auditoria />
+  else if (path === '/admin/email') pagina = <TesteEmail />
   else if (path === '/admin/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><TrocarSenha /></>
   return <Painel itens={itens} perfilTipo="Administrador" perfilNome={usuario.nome}>{pagina}</Painel>
 }
@@ -245,3 +247,61 @@ function Auditoria() {
   )
 }
 
+
+// ------------------------------------------------------------------ teste de e-mail (SMTP)
+function TesteEmail() {
+  const { dados: c, carregando } = useDados(() => api.get('/admin/email'))
+  const [f, setF] = useState(null)
+  const [res, setRes] = useState(null)
+  const [ocupado, setOcupado] = useState(false)
+  if (carregando) return <Carregando />
+  const v = f || { host: c.host, porta: String(c.porta), seguranca: c.seguranca }
+  const set = (k) => (e) => setF({ ...v, [k]: e.target.value })
+  const alterado = v.host !== c.host || v.porta !== String(c.porta) || v.seguranca !== c.seguranca
+  const testar = async () => {
+    setOcupado(true); setRes(null)
+    try { setRes(await api.post('/admin/email/testar', v)) } catch (e) { setRes({ ok: false, etapas: [{ etapa: 'Erro', ok: false, detalhe: e.message }] }) }
+    finally { setOcupado(false) }
+  }
+  return (
+    <>
+      <div className="cabecalho"><h1>E-mail (SMTP)</h1></div>
+      <p className="muted" style={{ maxWidth: 760 }}>Os candidatos recebem por e-mail o código de acesso, e a equipe recebe a senha provisória. Use o teste abaixo para conferir o envio — a mensagem vai para <b>{c.destino}</b>.</p>
+      {c.somente_log && <Alerta tipo="aviso">MAIL_LOG_ONLY está ativo: os e-mails do sistema só aparecem nos logs. Desative em produção.</Alerta>}
+      <div className="cartao" style={{ marginTop: 16 }}>
+        <div className="cartao-titulo"><span className="marca" /><h2>Configuração atual (Coolify)</h2></div>
+        <dl className="dl">
+          <dt>Servidor</dt><dd>{c.host || <i>não definido</i>}</dd>
+          <dt>Porta / segurança</dt><dd>{c.porta} · {c.seguranca}</dd>
+          <dt>Usuário</dt><dd>{c.usuario || '—'}</dd>
+          <dt>Senha</dt><dd>{c.senha_definida ? 'definida' : <b style={{ color: 'var(--erro)' }}>não definida</b>}</dd>
+          <dt>Remetente</dt><dd>{c.remetente}</dd>
+        </dl>
+      </div>
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Enviar e-mail de teste</h2></div>
+        <div className="grid-3">
+          <Campo label="Servidor SMTP" className="span-2" ajuda="Pode testar outro servidor aqui antes de alterar no Coolify. A senha usada é sempre a do SMTP_PASSWORD."><input className="input" value={v.host} onChange={set('host')} /></Campo>
+          <div className="grid-2" style={{ gap: 12 }}>
+            <Campo label="Porta"><input className="input" inputMode="numeric" value={v.porta} onChange={set('porta')} /></Campo>
+            <Campo label="Segurança"><select className="input" value={v.seguranca} onChange={set('seguranca')}><option value="ssl">SSL (465)</option><option value="starttls">STARTTLS (587)</option><option value="none">Nenhuma</option></select></Campo>
+          </div>
+        </div>
+        <div className="row" style={{ marginTop: 16 }}>
+          <button className="btn" onClick={testar} disabled={ocupado}>{ocupado ? 'Testando…' : `Enviar teste para ${c.destino}`}</button>
+          {alterado && <button className="btn ghost" onClick={() => setF(null)}>Voltar para a configuração atual</button>}
+        </div>
+        {res && <div style={{ marginTop: 18 }}>
+          <div className="barras" style={{ gap: 6 }}>{res.etapas.map((e, i) => (
+            <div key={i} className="row" style={{ alignItems: 'flex-start', gap: 10 }}>
+              <span style={{ fontWeight: 700, color: e.ok ? 'var(--ok)' : 'var(--erro)', width: 18 }}>{e.ok ? '✓' : '✗'}</span>
+              <div><b>{e.etapa}</b>{e.detalhe && <div className="small muted">{e.detalhe}</div>}</div>
+            </div>))}</div>
+          <div style={{ marginTop: 14 }}>{res.ok
+            ? <Alerta tipo="ok">E-mail enviado! Confira a caixa de entrada (e o spam) de {res.destino}.{alterado && ' Este servidor funcionou: atualize SMTP_HOST / SMTP_PORT / SMTP_SECURITY no Coolify e faça o redeploy.'}</Alerta>
+            : <Alerta>O envio falhou na etapa marcada com ✗.</Alerta>}</div>
+        </div>}
+      </div>
+    </>
+  )
+}

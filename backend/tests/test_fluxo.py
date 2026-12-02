@@ -313,3 +313,11 @@ def test_zip_e_compartilhamento(app, tmp_path):
     html = app3.test_client().get(f"/vagas/{v['id']}").get_data(as_text=True)
     assert 'og:title" content="Vaga: Vendedor(a) · Shopping Carpina"' in html and "<title>X</title>" not in html
     assert "Atendimento &amp; vendas" in html
+
+
+def test_teste_smtp(app):
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    assert adm.get("/api/admin/email").json["destino"] == "admin@shoppingcarpina.com.br"
+    r = adm.post("/api/admin/email/testar", headers=H, json={"host": "host-que-nao-existe.invalid", "porta": "465", "seguranca": "ssl"})
+    assert r.json["ok"] is False and r.json["etapas"][0]["etapa"] == "DNS"

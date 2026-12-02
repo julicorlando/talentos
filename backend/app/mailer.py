@@ -107,3 +107,80 @@ def enviar_status_candidatura(para, nome, vaga, status_label):
 <p><a href="{url}/candidato/candidaturas" style="color:{TEAL}">Acompanhe pelo portal</a>.</p>"""
     enviar(para, f"Atualização da sua candidatura — {vaga}", "Atualização de candidatura", corpo,
            f"Sua candidatura para {vaga} foi atualizada: {status_label}. {url}/candidato/candidaturas")
+
+
+def testar_smtp(cfg, para, host=None, porta=None, seguranca=None):
+    """Envia um e-mail de teste de forma síncrona e devolve o diagnóstico etapa a etapa.
+    A senha sempre vem da variável SMTP_PASSWORD (nunca da tela)."""
+    import socket
+    host = (host or cfg["SMTP_HOST"] or "").strip()
+    porta = int(porta or cfg["SMTP_PORT"])
+    seguranca = (seguranca or cfg["SMTP_SECURITY"]).lower()
+    etapas = []
+
+    def etapa(nome, ok, detalhe=""):
+        etapas.append({"etapa": nome, "ok": ok, "detalhe": detalhe})
+        return ok
+
+    if not host:
+        etapa("Configuração", False, "SMTP_HOST não está definido.")
+        return False, etapas
+    try:
+        ips = sorted({i[4][0] for i in socket.getaddrinfo(host, porta, proto=socket.IPPROTO_TCP)})
+        etapa("DNS", True, f"{host} → {', '.join(ips)}")
+    except socket.gaierror:
+        etapa("DNS", False, f"O nome {host} não existe no DNS. Confira o nome do servidor de e-mail na hospedagem.")
+        return False, etapas
+    ctx = ssl.create_default_context()
+    s = None
+    try:
+        if seguranca == "ssl":
+            s = smtplib.SMTP_SSL(host, porta, context=ctx, timeout=15)
+            etapa("Conexão SSL", True, f"Porta {porta}")
+        else:
+            s = smtplib.SMTP(host, porta, timeout=15)
+            etapa("Conexão", True, f"Porta {porta}")
+            if seguranca == "starttls":
+                s.starttls(context=ctx)
+                etapa("STARTTLS", True)
+    except ssl.SSLCertVerificationError as e:
+        etapa("Certificado", False, f"O certificado do servidor não vale para {host} ({e.verify_message}). "
+                                    "Use o nome do servidor que aparece no certificado (o hostname da hospedagem).")
+        return False, etapas
+    except (socket.timeout, TimeoutError):
+        etapa("Conexão", False, f"Tempo esgotado ao conectar em {host}:{porta}. A porta pode estar bloqueada ou o servidor errado.")
+        return False, etapas
+    except ConnectionRefusedError:
+        etapa("Conexão", False, f"{host}:{porta} recusou a conexão — esse endereço não tem servidor de e-mail nessa porta.")
+        return False, etapas
+    except Exception as e:  # noqa: BLE001
+        etapa("Conexão", False, f"{type(e).__name__}: {e}")
+        return False, etapas
+    try:
+        if cfg["SMTP_USER"]:
+            s.login(cfg["SMTP_USER"], cfg["SMTP_PASSWORD"])
+            etapa("Autenticação", True, cfg["SMTP_USER"])
+        msg = EmailMessage()
+        msg["Subject"] = "Teste de e-mail — Banco de Talentos Shopping Carpina"
+        msg["From"] = cfg["MAIL_FROM"]
+        msg["To"] = para
+        msg["Message-ID"] = make_msgid(domain="shoppingcarpina.com.br")
+        texto = f"Este é um e-mail de teste do Banco de Talentos.\nServidor: {host}:{porta} ({seguranca})."
+        msg.set_content(texto)
+        msg.add_alternative(_layout("E-mail funcionando!", f"<p>{texto.replace(chr(10), '<br>')}</p>"
+                                    "<p>Se você recebeu esta mensagem, os candidatos já recebem os códigos de acesso.</p>",
+                                    cfg["PUBLIC_URL"]), subtype="html")
+        s.send_message(msg)
+        etapa("Envio", True, f"Mensagem entregue ao servidor para {para}. Confira a caixa de entrada e o spam.")
+        return True, etapas
+    except smtplib.SMTPAuthenticationError:
+        etapa("Autenticação", False, "Usuário ou senha do e-mail recusados (SMTP_USER / SMTP_PASSWORD).")
+        return False, etapas
+    except Exception as e:  # noqa: BLE001
+        etapa("Envio", False, f"{type(e).__name__}: {e}")
+        return False, etapas
+    finally:
+        try:
+            s.quit()
+        except Exception:  # noqa: BLE001
+            pass

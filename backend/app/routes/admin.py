@@ -2,7 +2,7 @@ import os
 import secrets
 import string
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from .. import mailer
 from ..db import agora, q, x
@@ -288,3 +288,25 @@ def auditoria():
     total = q(sql.replace("SELECT *", "SELECT COUNT(*) AS n"), params, one=True)["n"]
     itens = q(sql + " ORDER BY id DESC LIMIT 50 OFFSET ?", (*params, (pagina - 1) * 50))
     return jsonify({"total": total, "pagina": pagina, "itens": itens})
+
+
+# ------------------------------------------------------------------ e-mail (SMTP)
+@bp.get("/email")
+@requer("admin")
+def config_email():
+    c = current_app.config
+    return jsonify({"host": c["SMTP_HOST"], "porta": c["SMTP_PORT"], "seguranca": c["SMTP_SECURITY"],
+                    "usuario": c["SMTP_USER"], "remetente": c["MAIL_FROM"], "senha_definida": bool(c["SMTP_PASSWORD"]),
+                    "somente_log": bool(c["MAIL_LOG_ONLY"]), "destino": g.user["email"]})
+
+
+@bp.post("/email/testar")
+@requer("admin")
+def testar_email():
+    d = request.get_json(silent=True) or {}
+    seguranca = d.get("seguranca") if d.get("seguranca") in ("ssl", "starttls", "none") else None
+    porta = d.get("porta") if str(d.get("porta") or "").isdigit() else None
+    ok, etapas = mailer.testar_smtp(current_app.config, g.user["email"], (d.get("host") or "").strip() or None,
+                                    porta, seguranca)
+    auditar("teste_smtp", "email", f"{'ok' if ok else 'falhou'}: {d.get('host') or current_app.config['SMTP_HOST']}")
+    return jsonify({"ok": ok, "etapas": etapas, "destino": g.user["email"]})
