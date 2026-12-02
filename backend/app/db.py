@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import current_app, g
 
@@ -228,6 +228,59 @@ CREATE TABLE IF NOT EXISTS cv_hashes (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS entrevistas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidatura_id INTEGER NOT NULL REFERENCES candidaturas(id) ON DELETE CASCADE,
+    inicio TEXT NOT NULL,              -- horário local de Carpina (UTC-3), 'YYYY-MM-DDTHH:MM'
+    duracao_min INTEGER NOT NULL DEFAULT 30,
+    modalidade TEXT NOT NULL DEFAULT 'presencial',
+    local TEXT DEFAULT '',
+    observacao TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'agendada',  -- agendada, confirmada, remarcar, cancelada, realizada
+    resposta TEXT DEFAULT '',
+    sequencia INTEGER NOT NULL DEFAULT 0,
+    criado_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_entrev_cand ON entrevistas(candidatura_id);
+
+CREATE TABLE IF NOT EXISTS candidato_notas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    autor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    autor_nome TEXT DEFAULT '',
+    autor_loja_id INTEGER,
+    texto TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notas_cand ON candidato_notas(candidato_id);
+
+CREATE TABLE IF NOT EXISTS candidato_marcadores (
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    marcador TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (candidato_id, marcador)
+);
+
+CREATE TABLE IF NOT EXISTS favoritos (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, candidato_id)
+);
+
+CREATE TABLE IF NOT EXISTS duplicados_ignorados (
+    a INTEGER NOT NULL,
+    b INTEGER NOT NULL,
+    PRIMARY KEY (a, b)
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    chave TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rl ON rate_limits(chave, ts);
+
 CREATE INDEX IF NOT EXISTS idx_indic_para ON indicacoes(para_user_id);
 CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(status);
 CREATE INDEX IF NOT EXISTS idx_cand_vaga ON candidaturas(vaga_id);
@@ -239,6 +292,21 @@ CREATE INDEX IF NOT EXISTS idx_audit_data ON auditoria(created_at);
 
 def agora():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+FUSO_LOCAL = timezone(timedelta(hours=-3))  # Carpina/PE: UTC-3, sem horário de verão
+
+
+def agora_local():
+    return datetime.now(FUSO_LOCAL)
+
+
+def hoje_local():
+    return agora_local().strftime("%Y-%m-%d")
+
+
+def utc_iso(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_dt(s):
@@ -306,11 +374,13 @@ def _migrar(conn):
     # 2) colunas novas
     novas = {
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
-        "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0")],
-        "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'")],
+        "users": [("receber_resumo", "INTEGER NOT NULL DEFAULT 1")],
+        "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0"), ("prazo_avisado_em", "TEXT")],
+        "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'"), ("origem", "TEXT NOT NULL DEFAULT ''")],
         "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
                        ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER"),
-                       ("receber_avisos", "INTEGER NOT NULL DEFAULT 1")],
+                       ("receber_avisos", "INTEGER NOT NULL DEFAULT 1"),
+                       ("lgpd_aviso_em", "TEXT"), ("retencao_aviso_em", "TEXT")],
     }
     for tabela, cols in novas.items():
         existentes = _colunas(conn, tabela)
@@ -332,6 +402,8 @@ def init_db(app):
                  "WHERE status = 'executando' AND replace(replace(updated_at, 'T', ' '), 'Z', '') < datetime('now', '-30 seconds')")
     conn.execute("""UPDATE candidaturas SET etapa_alcancada = status
                     WHERE status IN ('em_analise','entrevista','proposta','aprovada') AND etapa_alcancada = 'recebida'""")
+    # aviso LGPD automático vale para quem for importado a partir de agora (os antigos: botão "Enviar agora")
+    conn.execute("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('lgpd_auto_desde', ?)", (agora(),))
     if conn.execute("SELECT COUNT(*) FROM areas").fetchone()[0] == 0:
         conn.executemany("INSERT INTO areas (nome) VALUES (?)", [(a,) for a in AREAS_PADRAO])
     if conn.execute("SELECT COUNT(*) FROM lojas WHERE tipo = 'setor'").fetchone()[0] == 0:

@@ -11,6 +11,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 
 from ..converter import EXTENSOES, ErroConversao, extensao, nome_pdf, para_pdf
 from .. import avisos, mailer
+from .. import entrevistas as ent_mod
 
 from ..analise_cv import extrair_texto
 from ..compactar import compactar_pdf
@@ -220,6 +221,10 @@ def candidatos_da_vaga(vid):
         item.update({"candidatura_id": r["candidatura_id"], "status": r["status"],
                      "status_label": STATUS_LABEL.get(r["status"]), "score": score, "motivos": motivos,
                      "observacao": r["observacao"], "candidatou_em": r["candidatou_em"]})
+        ent = q("""SELECT * FROM entrevistas WHERE candidatura_id = ? AND status != 'cancelada'
+                   ORDER BY inicio DESC LIMIT 1""", (r["candidatura_id"],), one=True)
+        item["entrevista"] = ent_mod.formata(ent) if ent else None
+        item["favorito"] = bool(q("SELECT 1 FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], r["id"]), one=True))
         out.append(item)
     out.sort(key=lambda i: (-i["score"], i["candidatou_em"]))
     return jsonify({"vaga": formata_vaga(vaga), "candidatos": out})
@@ -283,6 +288,12 @@ def _busca_banco():
             sql += f" AND cd.{flag} = 1"
     if a.get("com_cv") == "1":
         sql += " AND cd.cv_arquivo IS NOT NULL"
+    if a.get("marcador"):
+        sql += " AND u.id IN (SELECT candidato_id FROM candidato_marcadores WHERE marcador = ?)"
+        params.append(a["marcador"])
+    if a.get("favoritos") == "1":
+        sql += " AND u.id IN (SELECT candidato_id FROM favoritos WHERE user_id = ?)"
+        params.append(g.user["id"])
     rows = q(sql + " ORDER BY cd.updated_at DESC LIMIT 2000", params)
     setor = a.get("setor") or ""
     if a.get("meu_setor") == "1" and g.user.get("loja_id"):
@@ -331,8 +342,19 @@ def banco():
                                      "completude", "tem_cv", "disponibilidade_imediata", "primeiro_emprego", "pcd",
                                      "score", "motivos", "updated_at", "resumo", "importado")} | {
                   "setores_sugeridos": (i.get("cv_analise") or {}).get("setores_sugeridos", [])} for i in out]
+    pag = resumo[(pagina - 1) * por: pagina * por]
+    if pag:
+        ids = [i["id"] for i in pag]
+        marc = {}
+        for m in q(f"SELECT candidato_id, marcador FROM candidato_marcadores WHERE candidato_id IN ({','.join('?' * len(ids))})", ids):
+            marc.setdefault(m["candidato_id"], []).append(m["marcador"])
+        fav = {r["candidato_id"] for r in q(f"SELECT candidato_id FROM favoritos WHERE user_id = ? AND candidato_id IN ({','.join('?' * len(ids))})",
+                                            (g.user["id"], *ids))}
+        for i in pag:
+            i["marcadores"] = sorted(marc.get(i["id"], []), key=str.lower)
+            i["favorito"] = i["id"] in fav
     return jsonify({"total": len(out), "pagina": pagina, "por_pagina": por,
-                    "itens": resumo[(pagina - 1) * por: pagina * por]})
+                    "itens": pag})
 
 
 @bp.get("/banco.csv")
@@ -362,7 +384,7 @@ def ver_candidato(uid):
     c = carrega_candidato(uid)
     if not c:
         return erro("Candidato não encontrado.", 404)
-    sql = """SELECT c.id, c.status, c.score, c.observacao, c.created_at, v.id AS vaga_id, v.titulo, l.nome AS loja_nome
+    sql = """SELECT c.id, c.status, c.score, c.observacao, c.created_at, c.vaga_id AS vid, v.id AS vaga_id, v.titulo, l.nome AS loja_nome
              FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id LEFT JOIN lojas l ON l.id = v.loja_id
              WHERE c.candidato_id = ?"""
     params = [uid]
@@ -372,6 +394,10 @@ def ver_candidato(uid):
     c["candidaturas"] = q(sql + " ORDER BY c.created_at DESC", params)
     for cc in c["candidaturas"]:
         cc["status_label"] = STATUS_LABEL.get(cc["status"])
+        cc["entrevistas"] = [ent_mod.formata(e) for e in q("SELECT * FROM entrevistas WHERE candidatura_id = ? ORDER BY inicio", (cc["id"],))]
+    c["notas"] = notas_visiveis(uid)
+    c["marcadores"] = [m["marcador"] for m in q("SELECT marcador FROM candidato_marcadores WHERE candidato_id = ? ORDER BY marcador COLLATE NOCASE", (uid,))]
+    c["favorito"] = bool(q("SELECT 1 FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], uid), one=True))
     c["indicacao"] = q("""SELECT i.mensagem, i.created_at, u.nome AS por FROM indicacoes i LEFT JOIN users u ON u.id = i.por_user_id
                            WHERE i.candidato_id = ? AND i.para_user_id = ?""", (uid, g.user["id"]), one=True)
     if c["indicacao"]:
@@ -501,7 +527,7 @@ def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
             cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
             score, _ = calcula(cand, areas_do_candidato(uid), vaga)
             if not q("SELECT 1 FROM candidaturas WHERE vaga_id = ? AND candidato_id = ?", (vaga_id, uid), one=True):
-                x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
+                x("INSERT INTO candidaturas (vaga_id, candidato_id, score, origem, created_at, updated_at) VALUES (?,?,?,'importacao',?,?)",
                   (vaga_id, uid, score, now, now))
     x("INSERT OR IGNORE INTO cv_hashes (hash, candidato_id, created_at) VALUES (?,?,?)", (hash_original, uid, now))
     if status != "ja_cadastrado":
@@ -717,3 +743,164 @@ def meus_indicados():
         item.update({k: r[k] for k in ("indicacao_id", "mensagem", "visto_em", "indicado_em", "por")})
         out.append(item)
     return jsonify(out)
+
+
+# ------------------------------------------------------------------ entrevistas
+def _candidatura_no_escopo(cid):
+    c = q("SELECT * FROM candidaturas WHERE id = ?", (cid,), one=True)
+    return c if c and vaga_no_escopo(c["vaga_id"]) else None
+
+
+def _dados_entrevista(d):
+    inicio = ent_mod.valida_inicio(d.get("inicio"))
+    if not inicio:
+        return None, "Informe a data e o horário da entrevista."
+    modalidade = d.get("modalidade") if d.get("modalidade") in ent_mod.MODALIDADES else "presencial"
+    return {"inicio": inicio.strftime("%Y-%m-%dT%H:%M"), "duracao_min": max(10, min(240, int(d.get("duracao_min") or 30))),
+            "modalidade": modalidade, "local": str(d.get("local") or "").strip()[:300],
+            "observacao": str(d.get("observacao") or "").strip()[:1000]}, None
+
+
+def _email_entrevista(e, tipo):
+    ctx = ent_mod.contexto(e["candidatura_id"])
+    if not ctx or ctx["email"].endswith(".invalid"):
+        return False
+    loja = ent_mod.loja_exibida(ctx)
+    ics = ent_mod.gerar_ics(e, ctx["titulo"], loja, ctx["email"], cancelar=(tipo == "cancelada"))
+    mailer.enviar_lote([mailer.montar_entrevista(ctx["email"], ctx["nome"], ctx["titulo"], loja, e, ics, tipo)])
+    return True
+
+
+@bp.get("/candidaturas/<int:cid>/entrevistas")
+@requer("admin", "lojista", "interno")
+def listar_entrevistas(cid):
+    if not _candidatura_no_escopo(cid):
+        return erro("Candidatura não encontrada.", 404)
+    return jsonify([ent_mod.formata(e) for e in q("SELECT * FROM entrevistas WHERE candidatura_id = ? ORDER BY inicio DESC", (cid,))])
+
+
+@bp.post("/candidaturas/<int:cid>/entrevistas")
+@requer("admin", "lojista", "interno")
+def agendar_entrevista(cid):
+    c = _candidatura_no_escopo(cid)
+    if not c:
+        return erro("Candidatura não encontrada.", 404)
+    dados, msg = _dados_entrevista(request.get_json(silent=True) or {})
+    if msg:
+        return erro(msg)
+    now = agora()
+    eid = x("""INSERT INTO entrevistas (candidatura_id, inicio, duracao_min, modalidade, local, observacao, criado_por, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""", (cid, dados["inicio"], dados["duracao_min"], dados["modalidade"], dados["local"],
+                                              dados["observacao"], g.user["id"], now, now))
+    # a etapa passa para "Entrevista" (o convite substitui o e-mail genérico da etapa)
+    from ..db import ETAPAS
+    if c["status"] in ETAPAS and ETAPAS.index(c["status"]) < ETAPAS.index("entrevista"):
+        mudar_etapa(c, "entrevista", notificar=False)
+    e = q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)
+    avisado = _email_entrevista(e, "nova")
+    auditar("agendou_entrevista", f"candidato:{c['candidato_id']}", f"vaga {c['vaga_id']}: {dados['inicio']}")
+    return jsonify({"entrevista": ent_mod.formata(e), "avisado": avisado, "status": "entrevista"
+                    if c["status"] in ("recebida", "em_analise") else c["status"]})
+
+
+@bp.put("/entrevistas/<int:eid>")
+@requer("admin", "lojista", "interno")
+def alterar_entrevista(eid):
+    e = q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)
+    if not e or not _candidatura_no_escopo(e["candidatura_id"]):
+        return erro("Entrevista não encontrada.", 404)
+    d = request.get_json(silent=True) or {}
+    acao = d.get("acao")
+    if acao == "cancelar":
+        x("UPDATE entrevistas SET status = 'cancelada', sequencia = sequencia + 1, updated_at = ? WHERE id = ?", (agora(), eid))
+        e = q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)
+        avisado = _email_entrevista(e, "cancelada") if d.get("avisar", True) else False
+    elif acao == "realizada":
+        x("UPDATE entrevistas SET status = 'realizada', updated_at = ? WHERE id = ?", (agora(), eid))
+        avisado = False
+    elif acao == "remarcar":
+        dados, msg = _dados_entrevista(d)
+        if msg:
+            return erro(msg)
+        x("""UPDATE entrevistas SET inicio = ?, duracao_min = ?, modalidade = ?, local = ?, observacao = ?, status = 'agendada',
+             resposta = '', sequencia = sequencia + 1, updated_at = ? WHERE id = ?""",
+          (dados["inicio"], dados["duracao_min"], dados["modalidade"], dados["local"], dados["observacao"], agora(), eid))
+        e = q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)
+        avisado = _email_entrevista(e, "remarcada")
+    else:
+        return erro("Ação inválida.")
+    auditar(f"entrevista_{acao}", f"entrevista:{eid}")
+    return jsonify({"entrevista": ent_mod.formata(q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)), "avisado": avisado})
+
+
+# ------------------------------------------------------------------ anotações, marcadores e favoritos
+def notas_visiveis(uid):
+    """Admin vê todas; os demais veem as próprias e as da mesma loja/setor."""
+    sql = "SELECT id, texto, autor_id, autor_nome, created_at FROM candidato_notas WHERE candidato_id = ?"
+    params = [uid]
+    if not is_admin():
+        sql += " AND (autor_id = ? OR (autor_loja_id IS NOT NULL AND autor_loja_id = ?))"
+        params += [g.user["id"], g.user["loja_id"] or -1]
+    notas = q(sql + " ORDER BY id DESC", params)
+    for n in notas:
+        n["minha"] = n["autor_id"] == g.user["id"]
+    return notas
+
+
+@bp.post("/candidatos/<int:uid>/notas")
+@requer("admin", "lojista", "interno")
+def criar_nota(uid):
+    if not candidato_no_escopo(uid):
+        return erro("Candidato não encontrado.", 404)
+    texto = str((request.get_json(silent=True) or {}).get("texto") or "").strip()[:2000]
+    if not texto:
+        return erro("Escreva a anotação.")
+    x("""INSERT INTO candidato_notas (candidato_id, autor_id, autor_nome, autor_loja_id, texto, created_at)
+         VALUES (?,?,?,?,?,?)""", (uid, g.user["id"], g.user["nome"], None if is_admin() else g.user["loja_id"], texto, agora()))
+    return jsonify(notas_visiveis(uid))
+
+
+@bp.delete("/notas/<int:nid>")
+@requer("admin", "lojista", "interno")
+def apagar_nota(nid):
+    n = q("SELECT * FROM candidato_notas WHERE id = ?", (nid,), one=True)
+    if not n or (n["autor_id"] != g.user["id"] and not is_admin()):
+        return erro("Anotação não encontrada.", 404)
+    x("DELETE FROM candidato_notas WHERE id = ?", (nid,))
+    return jsonify(notas_visiveis(n["candidato_id"]))
+
+
+@bp.put("/candidatos/<int:uid>/marcadores")
+@requer("admin", "lojista", "interno")
+def salvar_marcadores(uid):
+    if not candidato_no_escopo(uid):
+        return erro("Candidato não encontrado.", 404)
+    lista = (request.get_json(silent=True) or {}).get("marcadores") or []
+    limpos = []
+    for m in lista[:20]:
+        m = re.sub(r"\s+", " ", str(m)).strip()[:40]
+        if m and m.lower() not in [x_.lower() for x_ in limpos]:
+            limpos.append(m)
+    x("DELETE FROM candidato_marcadores WHERE candidato_id = ?", (uid,))
+    for m in limpos:
+        x("INSERT OR IGNORE INTO candidato_marcadores (candidato_id, marcador) VALUES (?,?)", (uid, m))
+    return jsonify({"marcadores": sorted(limpos, key=str.lower)})
+
+
+@bp.get("/marcadores")
+@requer("admin", "lojista", "interno")
+def listar_marcadores():
+    return jsonify(q("""SELECT marcador, COUNT(*) AS total FROM candidato_marcadores
+                        GROUP BY marcador COLLATE NOCASE ORDER BY total DESC, marcador COLLATE NOCASE LIMIT 200"""))
+
+
+@bp.post("/candidatos/<int:uid>/favorito")
+@requer("admin", "lojista", "interno")
+def favoritar(uid):
+    if not candidato_no_escopo(uid):
+        return erro("Candidato não encontrado.", 404)
+    if q("SELECT 1 FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], uid), one=True):
+        x("DELETE FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], uid))
+        return jsonify({"favorito": False})
+    x("INSERT INTO favoritos (user_id, candidato_id, created_at) VALUES (?,?,?)", (g.user["id"], uid, agora()))
+    return jsonify({"favorito": True})

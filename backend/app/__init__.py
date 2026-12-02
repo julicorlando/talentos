@@ -75,6 +75,35 @@ def create_app(overrides=None):
     def erro_interno(_e):
         return erro("Erro interno. Tente novamente em instantes.", 500)
 
+    @app.get("/robots.txt")
+    def robots():
+        url = app.config["PUBLIC_URL"]
+        txt = ("User-agent: *\nAllow: /$\nAllow: /vagas\nAllow: /privacidade\n"
+               "Disallow: /api/\nDisallow: /admin\nDisallow: /painel\nDisallow: /interno\nDisallow: /candidato\n"
+               "Disallow: /dados\nDisallow: /aviso\n"
+               f"Sitemap: {url}/sitemap.xml\n")
+        return app.response_class(txt, mimetype="text/plain")
+
+    @app.get("/sitemap.xml")
+    def sitemap():
+        from html import escape
+        from .db import connect
+        from .rotinas import inscricoes_abertas_sql
+        url = app.config["PUBLIC_URL"]
+        con = connect(app.config["DATABASE_PATH"])
+        try:
+            vagas = con.execute(f"SELECT id, updated_at FROM vagas v WHERE {inscricoes_abertas_sql('v')} ORDER BY id DESC").fetchall()
+        finally:
+            con.close()
+        linhas = [f"<url><loc>{url}/</loc><changefreq>daily</changefreq></url>",
+                  f"<url><loc>{url}/vagas</loc><changefreq>daily</changefreq></url>"]
+        linhas += [f"<url><loc>{escape(f'{url}/vagas/{v[0]}')}</loc><lastmod>{v[1][:10]}</lastmod></url>" for v in vagas]
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+               + "".join(linhas) + "</urlset>")
+        resp = app.response_class(xml, mimetype="application/xml")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
     @app.get("/api/saude")
     def saude():
         return jsonify({"ok": True, "hora": agora()})
@@ -104,7 +133,7 @@ def create_app(overrides=None):
         if m:
             con = connect(app.config["DATABASE_PATH"])
             try:
-                v = con.execute("""SELECT v.titulo, v.descricao, v.confidencial, v.status, v.pcd, l.nome AS loja
+                v = con.execute("""SELECT v.*, l.nome AS loja
                                    FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id WHERE v.id = ?""",
                                 (int(m.group(1)),)).fetchone()
             finally:
@@ -124,7 +153,48 @@ def create_app(overrides=None):
                 f'<meta name="description" content="{escape(descricao)}" />')
         if m:
             out = out + f"<title>{escape(titulo)}</title>"
+            if v and v["status"] != "encerrada":
+                out += _vaga_google(v, url, caminho)
+            else:
+                out += '<meta name="robots" content="noindex" />'
         return out
+
+    def _vaga_google(v, url, caminho):
+        """Dados estruturados JobPosting: a vaga aparece na busca de empregos do Google."""
+        import json
+        from html import escape
+        from .db import hoje_local
+        encerra = (v["encerra_em"] or "")[:10]
+        if v["status"] != "aberta" or (encerra and encerra < hoje_local()):
+            return '<meta name="robots" content="noindex" />'
+        cfg = app.config
+        loja = "Shopping Carpina" if v["confidencial"] or not v["loja"] else v["loja"]
+        partes = [("", v["descricao"]), ("Requisitos", v["requisitos"]), ("Benefícios", v["beneficios"])]
+        descricao = "".join(f"<p>{'<b>' + t + ':</b><br>' if t else ''}{escape((txt or '').strip())}</p>".replace("\n", "<br>")
+                            for t, txt in partes if (txt or "").strip()) or f"<p>Vaga de {v['titulo']} no Shopping Carpina.</p>"
+        tipos = {"clt": "FULL_TIME", "temporario": "TEMPORARY", "estagio": "INTERN", "aprendiz": "PART_TIME",
+                 "pj": "CONTRACTOR", "freelancer": "CONTRACTOR"}
+        endereco = {"@type": "PostalAddress", "addressLocality": cfg["ENDERECO_CIDADE"], "addressRegion": cfg["ENDERECO_UF"],
+                    "addressCountry": "BR"}
+        if cfg.get("ENDERECO_RUA"):
+            endereco["streetAddress"] = cfg["ENDERECO_RUA"]
+        if cfg.get("ENDERECO_CEP"):
+            endereco["postalCode"] = cfg["ENDERECO_CEP"]
+        dados = {
+            "@context": "https://schema.org/", "@type": "JobPosting", "title": v["titulo"], "description": descricao,
+            "datePosted": v["created_at"][:10], "employmentType": tipos.get(v["tipo_contrato"] or "", "OTHER"),
+            "hiringOrganization": {"@type": "Organization", "name": loja, "sameAs": url, "logo": f"{url}/logo.png"},
+            "jobLocation": {"@type": "Place", "address": endereco}, "directApply": True,
+            "identifier": {"@type": "PropertyValue", "name": "Shopping Carpina", "value": str(v["id"])},
+            "url": f"{url}/{caminho}",
+        }
+        if encerra:
+            dados["validThrough"] = f"{encerra}T23:59:59-03:00"
+        if v["quantidade"] and v["quantidade"] > 1:
+            dados["totalJobOpenings"] = v["quantidade"]
+        js = json.dumps(dados, ensure_ascii=False).replace("</", "<\\/")
+        return f'<script type="application/ld+json">{js}</script>'
+
 
     @app.get("/", defaults={"caminho": ""})
     @app.get("/<path:caminho>")
@@ -139,6 +209,8 @@ def create_app(overrides=None):
             return resp
         return _spa(caminho.strip("/"))
 
+    from . import rotinas
+    rotinas.iniciar(app)
     return app
 
 

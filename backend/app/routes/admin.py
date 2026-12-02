@@ -4,7 +4,7 @@ import string
 
 from flask import Blueprint, current_app, g, jsonify, request
 
-from .. import avisos, mailer
+from .. import avisos, backup, lgpd, mailer
 from .. import tarefas as tarefas_mod
 from ..db import agora, q, x
 from ..security import auditar, erro, hash_senha, requer
@@ -263,13 +263,7 @@ def editar_candidato(uid):
 @bp.delete("/candidatos/<int:uid>")
 @requer("admin")
 def excluir_candidato(uid):
-    c = q("SELECT cv_arquivo FROM candidatos WHERE user_id = ?", (uid,), one=True)
-    if c and c["cv_arquivo"]:
-        try:
-            os.remove(caminho_cv(c["cv_arquivo"]))
-        except OSError:
-            pass
-    x("DELETE FROM users WHERE id = ? AND role = 'candidato'", (uid,))
+    lgpd.excluir_candidato(uid)
     auditar("candidato_excluido", f"candidato:{uid}")
     return jsonify({"ok": True})
 
@@ -456,3 +450,278 @@ def compactar_existentes():
     tid = tarefas.criar("compactar", mensagem="Compactando os PDFs…")
     tarefas.iniciar(tid, _compactar_todos)
     return jsonify({"tarefa": tid})
+
+
+# ------------------------------------------------------------------ backups
+@bp.get("/backups")
+@requer("admin")
+def listar_backups():
+    from ..rotinas import ultima_execucao
+    cfg = current_app.config
+    return jsonify({"itens": backup.listar(cfg), "manter": cfg["BACKUP_MANTER"], "hora": cfg["BACKUP_HORA"],
+                    "pasta_externa": bool(cfg.get("BACKUP_DIR")), "ultimo_automatico": ultima_execucao("backup"),
+                    "rotinas": bool(cfg.get("ROTINAS"))})
+
+
+@bp.post("/backups")
+@requer("admin")
+def criar_backup():
+    try:
+        item = backup.criar(current_app.config)
+    except Exception as e:  # noqa: BLE001
+        current_app.logger.exception("Falha no backup")
+        return erro(f"Não foi possível criar o backup: {e}", 500)
+    auditar("backup_manual", "backup", item["nome"])
+    return jsonify(item)
+
+
+@bp.get("/backups/<nome>")
+@requer("admin")
+def baixar_backup(nome):
+    from flask import send_file
+    c = backup.caminho(current_app.config, nome)
+    if not c:
+        return erro("Backup não encontrado.", 404)
+    auditar("baixou_backup", "backup", nome)
+    return send_file(c, mimetype="application/zip", as_attachment=True, download_name=nome)
+
+
+# ------------------------------------------------------------------ LGPD
+@bp.get("/lgpd")
+@requer("admin")
+def painel_lgpd():
+    return jsonify(lgpd.painel())
+
+
+@bp.put("/lgpd")
+@requer("admin")
+def salvar_lgpd():
+    r = lgpd.salvar_ajustes(request.get_json(silent=True) or {})
+    auditar("config_lgpd", "lgpd", str(r))
+    return jsonify(lgpd.painel())
+
+
+@bp.post("/lgpd/avisar-importados")
+@requer("admin")
+def lgpd_avisar():
+    n = lgpd.avisar_importados()
+    auditar("lgpd_aviso_importados", "banco", f"{n} e-mail(s)")
+    return jsonify({"enviados": n, **lgpd.painel()})
+
+
+@bp.post("/lgpd/retencao")
+@requer("admin")
+def lgpd_retencao():
+    r = lgpd.aplicar_retencao()
+    return jsonify({**r, **lgpd.painel()})
+
+
+# ------------------------------------------------------------------ duplicados
+def _tel(t):
+    import re
+    d = re.sub(r"\D", "", t or "")
+    return d[-8:] if len(d) >= 8 else ""
+
+
+@bp.get("/duplicados")
+@requer("admin")
+def duplicados():
+    from ..triagem import norm
+    rows = q("""SELECT u.id, u.nome, u.email, u.senha_hash, u.created_at, cd.telefone, cd.cidade, cd.origem, cd.updated_at,
+                       cd.cv_arquivo IS NOT NULL AS tem_cv,
+                       (SELECT COUNT(*) FROM candidaturas c WHERE c.candidato_id = u.id) AS candidaturas
+                FROM users u JOIN candidatos cd ON cd.user_id = u.id WHERE u.role = 'candidato'""")
+    ignorados = {(r["a"], r["b"]) for r in q("SELECT a, b FROM duplicados_ignorados")}
+    pai = {r["id"]: r["id"] for r in rows}
+
+    def raiz(i):
+        while pai[i] != i:
+            pai[i] = pai[pai[i]]
+            i = pai[i]
+        return i
+    motivo = {}
+    chaves = {}
+    for r in rows:
+        nome = norm(r["nome"] or "")
+        if len(nome.split()) >= 2:
+            chaves.setdefault(("nome", nome), []).append(r["id"])
+        t = _tel(r["telefone"])
+        if t:
+            chaves.setdefault(("tel", t), []).append(r["id"])
+    for (tipo, _), ids in chaves.items():
+        for outro in ids[1:]:
+            a, b = sorted((ids[0], outro))
+            if (a, b) in ignorados:
+                continue
+            ra, rb = raiz(a), raiz(b)
+            if ra != rb:
+                pai[rb] = ra
+            motivo.setdefault(raiz(a), set()).add("mesmo nome" if tipo == "nome" else "mesmo telefone")
+    grupos = {}
+    for r in rows:
+        grupos.setdefault(raiz(r["id"]), []).append(r)
+    saida = []
+    for k, membros in grupos.items():
+        if len(membros) < 2:
+            continue
+        motivos = set()
+        for m in membros:
+            motivos |= motivo.get(raiz(m["id"]), set())
+        saida.append({"motivos": sorted(motivos) or ["parecidos"], "perfis": [{
+            "id": m["id"], "nome": m["nome"], "email": "" if m["email"].endswith(".invalid") else m["email"],
+            "telefone": m["telefone"], "cidade": m["cidade"], "origem": m["origem"], "tem_cv": bool(m["tem_cv"]),
+            "tem_login": m["senha_hash"] != "!", "candidaturas": m["candidaturas"], "updated_at": m["updated_at"],
+        } for m in sorted(membros, key=lambda m: (m["senha_hash"] == "!", m["origem"] != "cadastro", m["id"]))]})
+    return jsonify(sorted(saida, key=lambda g_: g_["perfis"][0]["nome"].lower()))
+
+
+@bp.post("/duplicados/ignorar")
+@requer("admin")
+def ignorar_duplicado():
+    ids = sorted(int(i) for i in (request.get_json(silent=True) or {}).get("ids", []) if str(i).isdigit())
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            x("INSERT OR IGNORE INTO duplicados_ignorados (a, b) VALUES (?,?)", (a, b))
+    return jsonify({"ok": True})
+
+
+@bp.post("/duplicados/mesclar")
+@requer("admin")
+def mesclar():
+    """Junta o perfil `outro` no `principal` e apaga o `outro`."""
+    from ..servicos import CAMPOS_PERFIL, carrega_candidato, recalcula_candidaturas
+    d = request.get_json(silent=True) or {}
+    pid, oid = int(d.get("principal") or 0), int(d.get("outro") or 0)
+    if not pid or not oid or pid == oid:
+        return erro("Escolha dois perfis diferentes.")
+    p = q("SELECT u.*, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id WHERE u.id = ? AND u.role = 'candidato'", (pid,), one=True)
+    o = q("SELECT u.*, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id WHERE u.id = ? AND u.role = 'candidato'", (oid,), one=True)
+    if not p or not o:
+        return erro("Perfil não encontrado.", 404)
+    if o["senha_hash"] != "!" and p["senha_hash"] != "!":
+        return erro("Os dois perfis têm conta com senha. Peça à pessoa para excluir a conta que não usa (em Conta e privacidade).")
+    if o["senha_hash"] != "!":
+        return erro("O perfil que será apagado tem conta com senha. Escolha esse como principal.")
+    # campos vazios no principal recebem os do outro
+    novos = {k: o[k] for k in CAMPOS_PERFIL if k in o and not p.get(k) and o.get(k) and k not in ("no_banco", "receber_avisos")}
+    if novos:
+        x(f"UPDATE candidatos SET {', '.join(k + ' = ?' for k in novos)} WHERE user_id = ?", (*novos.values(), pid))
+    if not p["cv_arquivo"] and o["cv_arquivo"]:
+        x("""UPDATE candidatos SET cv_arquivo = ?, cv_nome_original = ?, cv_enviado_em = ?, cv_texto = ?, cv_analise = ?
+             WHERE user_id = ?""", (o["cv_arquivo"], o["cv_nome_original"], o["cv_enviado_em"], o["cv_texto"], o["cv_analise"], pid))
+        x("UPDATE candidatos SET cv_arquivo = NULL WHERE user_id = ?", (oid,))
+    if p["email"].endswith(".invalid") and not o["email"].endswith(".invalid"):
+        x("UPDATE users SET email = ? WHERE id = ?", (f"mesclado-{oid}@importado.invalid", oid))
+        x("UPDATE users SET email = ? WHERE id = ?", (o["email"], pid))
+    for sql in (
+        "UPDATE OR IGNORE candidaturas SET candidato_id = :p WHERE candidato_id = :o",
+        "INSERT OR IGNORE INTO candidato_areas (user_id, area_id) SELECT :p, area_id FROM candidato_areas WHERE user_id = :o",
+        "UPDATE OR IGNORE indicacoes SET candidato_id = :p WHERE candidato_id = :o",
+        "UPDATE candidato_notas SET candidato_id = :p WHERE candidato_id = :o",
+        "INSERT OR IGNORE INTO candidato_marcadores (candidato_id, marcador) SELECT :p, marcador FROM candidato_marcadores WHERE candidato_id = :o",
+        "UPDATE OR IGNORE favoritos SET candidato_id = :p WHERE candidato_id = :o",
+        "UPDATE OR IGNORE cv_hashes SET candidato_id = :p WHERE candidato_id = :o",
+        "UPDATE avisos_enviados SET candidato_id = :p WHERE candidato_id = :o",
+    ):
+        x(sql, {"p": pid, "o": oid})
+    lgpd.excluir_candidato(oid)
+    recalcula_candidaturas(pid)
+    auditar("mesclou_perfis", f"candidato:{pid}", f"perfil {oid} ({o['nome']}) juntado em {pid}")
+    return jsonify(carrega_candidato(pid))
+
+
+# ------------------------------------------------------------------ relatórios
+def _relatorio(dias):
+    from ..db import ETAPAS
+    desde = f"-{dias} day"
+    filtro = "c.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)"
+    idx = {e: i for i, e in enumerate(ETAPAS)}
+
+    def funil(rows):
+        f = {"total": len(rows), "em_analise": 0, "entrevista": 0, "proposta": 0, "aprovada": 0, "reprovada": 0, "desistiu": 0}
+        for r in rows:
+            n = idx.get(r["etapa_alcancada"] or "recebida", 0)
+            for e in ("em_analise", "entrevista", "proposta", "aprovada"):
+                if n >= idx[e]:
+                    f[e] += 1
+            if r["status"] in ("reprovada", "desistiu"):
+                f[r["status"]] += 1
+        return f
+    cands = q(f"""SELECT c.id, c.vaga_id, c.status, c.etapa_alcancada, c.origem, c.created_at, v.titulo, v.status AS vaga_status,
+                         l.nome AS loja FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id LEFT JOIN lojas l ON l.id = v.loja_id
+                  WHERE {filtro}""", (desde,))
+    por_vaga = {}
+    for c in cands:
+        por_vaga.setdefault(c["vaga_id"], {"vaga_id": c["vaga_id"], "titulo": c["titulo"], "loja": c["loja"] or "Administração",
+                                           "vaga_status": c["vaga_status"], "rows": []})["rows"].append(c)
+    vagas = []
+    for v in por_vaga.values():
+        vagas.append({k: v[k] for k in ("vaga_id", "titulo", "loja", "vaga_status")} | funil(v["rows"]) | {
+            "visualizacoes": q("SELECT COUNT(DISTINCT visitante) n FROM vaga_visualizacoes WHERE vaga_id = ?", (v["vaga_id"],), one=True)["n"]})
+    vagas.sort(key=lambda v: -v["total"])
+    tempo_contratacao = q(f"""SELECT AVG(julianday(replace(replace(h.created_at,'T',' '),'Z','')) - julianday(replace(replace(c.created_at,'T',' '),'Z',''))) AS dias,
+                                     COUNT(*) AS n
+                              FROM candidaturas c JOIN candidatura_historico h ON h.candidatura_id = c.id AND h.status = 'aprovada'
+                              WHERE {filtro}""", (desde,), one=True)
+    primeira_resposta = q(f"""SELECT AVG(d) AS dias, COUNT(*) AS n FROM (
+                                SELECT julianday(replace(replace(MIN(h.created_at),'T',' '),'Z','')) - julianday(replace(replace(c.created_at,'T',' '),'Z','')) AS d
+                                FROM candidaturas c JOIN candidatura_historico h ON h.candidatura_id = c.id AND h.status != 'recebida'
+                                WHERE {filtro} GROUP BY c.id)""", (desde,), one=True)
+    origens_cand = {}
+    for c in cands:
+        o = c["origem"] or "site"
+        origens_cand[o] = origens_cand.get(o, 0) + 1
+    perfis = q("""SELECT cd.origem, COUNT(*) AS total FROM users u JOIN candidatos cd ON cd.user_id = u.id
+                  WHERE u.role = 'candidato' AND u.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)
+                    AND (u.email_verificado = 1 OR cd.origem = 'importado') GROUP BY cd.origem""", (desde,))
+    visitas = q("""SELECT origem, COUNT(*) AS total FROM vaga_visualizacoes
+                   WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) GROUP BY origem ORDER BY total DESC""", (desde,))
+    por_loja = {}
+    for v in vagas:
+        l_ = por_loja.setdefault(v["loja"], {"loja": v["loja"], "vagas": 0, "candidaturas": 0, "entrevistas": 0, "contratados": 0})
+        l_["vagas"] += 1
+        l_["candidaturas"] += v["total"]
+        l_["entrevistas"] += v["entrevista"]
+        l_["contratados"] += v["aprovada"]
+    return {
+        "dias": dias, "funil": funil(cands), "vagas": vagas,
+        "tempo_contratacao_dias": round(tempo_contratacao["dias"], 1) if tempo_contratacao["dias"] is not None else None,
+        "contratacoes": tempo_contratacao["n"],
+        "primeira_resposta_dias": round(primeira_resposta["dias"], 1) if primeira_resposta["dias"] is not None else None,
+        "origem_candidaturas": sorted(({"origem": k, "total": v} for k, v in origens_cand.items()), key=lambda i: -i["total"]),
+        "origem_perfis": perfis, "origem_visitas": visitas,
+        "por_loja": sorted(por_loja.values(), key=lambda i: -i["candidaturas"]),
+        "entrevistas": q(f"""SELECT COUNT(*) AS agendadas, SUM(e.status = 'confirmada') AS confirmadas,
+                                    SUM(e.status = 'realizada') AS realizadas, SUM(e.status = 'remarcar') AS remarcar
+                             FROM entrevistas e JOIN candidaturas c ON c.id = e.candidatura_id WHERE {filtro}""", (desde,), one=True),
+    }
+
+
+def _dias():
+    d = request.args.get("dias", 90, type=int)
+    return d if d in (7, 30, 90, 180, 365, 3650) else 90
+
+
+@bp.get("/relatorios")
+@requer("admin")
+def relatorios():
+    return jsonify(_relatorio(_dias()))
+
+
+@bp.get("/relatorios.csv")
+@requer("admin")
+def relatorios_csv():
+    import csv
+    import io
+    from flask import Response
+    r = _relatorio(_dias())
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["Vaga", "Loja/setor", "Situação", "Visualizações", "Inscritos", "Em análise", "Entrevista", "Proposta",
+                "Contratados", "Não selecionados", "Desistências"])
+    for v in r["vagas"]:
+        w.writerow([v["titulo"], v["loja"], v["vaga_status"], v["visualizacoes"], v["total"], v["em_analise"], v["entrevista"],
+                    v["proposta"], v["aprovada"], v["reprovada"], v["desistiu"]])
+    auditar("exportou_relatorio", "relatorios", f"{r['dias']} dias")
+    return Response("\ufeff" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=relatorio-{r['dias']}-dias.csv"})

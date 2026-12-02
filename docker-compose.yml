@@ -22,6 +22,13 @@ services:
       - MAX_CV_MB=${MAX_CV_MB:-5}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - ANALISE_IA_MODELO=${ANALISE_IA_MODELO:-claude-haiku-5-5}
+      # Backups (padrão: /data/backups, 14 cópias, 3h da manhã). Aponte BACKUP_DIR para outro disco se puder.
+      - BACKUP_DIR=${BACKUP_DIR:-}
+      - BACKUP_MANTER=${BACKUP_MANTER:-14}
+      - BACKUP_HORA=${BACKUP_HORA:-3}
+      # Endereço usado nas vagas publicadas no Google (vagas de emprego)
+      - ENDERECO_RUA=${ENDERECO_RUA:-}
+      - ENDERECO_CEP=${ENDERECO_CEP:-}
     volumes:
       - talentos-dados:/data
 

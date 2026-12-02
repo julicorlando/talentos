@@ -28,6 +28,7 @@ export default function Vaga({ id }) {
         : /linkedin|lnkd/.test(r) ? 'linkedin' : /t\.me|telegram/.test(r) ? 'telegram' : /google\./.test(r) ? 'google'
         : r.startsWith(window.location.origin) ? 'site' : 'outro'
     }
+    try { if (origem) sessionStorage.setItem(`origem_vaga_${id}`, origem) } catch { /* sem armazenamento */ }
     api.post(`/publico/vagas/${id}/ver`, { visitante, origem: origem || 'direto' }).catch(() => {})
   }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -38,7 +39,9 @@ export default function Vaga({ id }) {
     if (!usuario) return navegar(`/entrar?proximo=/vagas/${id}`)
     setEnviando(true); setMsg(null)
     try {
-      const r = await api.post(`/candidato/vagas/${id}/candidatar`)
+      let origem = ''
+      try { origem = sessionStorage.getItem(`origem_vaga_${id}`) || '' } catch { /* sem armazenamento */ }
+      const r = await api.post(`/candidato/vagas/${id}/candidatar`, { origem: origem || 'site' })
       toast(r.mensagem); setMsg({ tipo: 'ok', texto: r.mensagem })
     } catch (e) {
       setMsg({ tipo: '', texto: e.message, perfil: e.data?.codigo === 'perfil_incompleto' })
@@ -67,8 +70,10 @@ export default function Vaga({ id }) {
         </div>
         <aside className="cartao lateral-vaga">
           {v.salario && <p><span className="rotulo">Remuneração</span><br />{v.salario}</p>}
-          <p className="muted small">Publicada em {dataBR(v.created_at)}{v.encerra_em ? ` · inscrições até ${dataBR(v.encerra_em)}` : ''}</p>
-          {v.status === 'aberta'
+          <p className="muted small">Publicada em {dataBR(v.created_at)}{v.encerra_em ? ` · inscrições até ${dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}` : ''}</p>
+          {v.status === 'aberta' && !v.inscricoes_abertas
+            ? <Alerta tipo="aviso">As inscrições para esta vaga foram encerradas{v.encerra_em ? ` em ${dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}` : ''}. Deixe seu currículo no banco de talentos para as próximas oportunidades.</Alerta>
+            : v.status === 'aberta'
             ? <button className="btn bloco lg" onClick={candidatar} disabled={enviando || usuario?.role === 'admin' || usuario?.role === 'lojista'}>
                 {usuario ? 'Quero me candidatar' : 'Entrar para me candidatar'}</button>
             : <Alerta tipo="aviso">Esta vaga está pausada no momento.</Alerta>}

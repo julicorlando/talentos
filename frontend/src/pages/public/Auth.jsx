@@ -139,7 +139,8 @@ export function Entrar() {
 
 export function Cadastro() {
   const concluir = useConcluir()
-  const [f, setF] = useState({ nome: '', email: '', senha: '', senha2: '', consentimento: false, banco_talentos: true })
+  const { query } = useRota()
+  const [f, setF] = useState({ nome: '', email: query.get('email') || '', senha: '', senha2: '', consentimento: false, banco_talentos: true })
   const [desafio, setDesafio] = useState(null)
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)

@@ -730,3 +730,227 @@ def test_word_no_candidato_e_na_importacao(app, monkeypatch):
                  data={"arquivo": (io.BytesIO(buf.getvalue()), "lote.zip")})
     assert r.json["resumo"]["criado"] == 2 and r.json["resumo"]["ignorado"] == 1, r.json
     assert {i.get("convertido_de") for i in r.json["itens"] if i["status"] == "criado"} == {"docx", None}
+
+
+# ====================================================================== auditoria: itens 1 a 11
+def _admin(app):
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    return adm
+
+
+def _importa(adm, texto, nome="cv.pdf", vaga_id=None):
+    import io
+    data = {"arquivo": (io.BytesIO(pdf_cv(texto)), nome)}
+    if vaga_id:
+        data["vaga_id"] = str(vaga_id)
+    r = adm.post("/api/recrutamento/importar", headers=H, content_type="multipart/form-data", data=data)
+    assert r.status_code == 200, r.json
+    return r.json
+
+
+def test_backup(app):
+    import zipfile
+    adm = _admin(app)
+    _importa(adm, CV)
+    r = adm.post("/api/admin/backups", headers=H)
+    assert r.status_code == 200, r.json
+    nome = r.json["nome"]
+    lista = adm.get("/api/admin/backups").json
+    assert lista["itens"][0]["nome"] == nome and lista["manter"] == 14
+    z = adm.get(f"/api/admin/backups/{nome}")
+    assert z.status_code == 200
+    import io
+    with zipfile.ZipFile(io.BytesIO(z.data)) as zf:
+        nomes = zf.namelist()
+        assert "talentos.db" in nomes and "LEIA-ME.txt" in nomes and any(n.startswith("cvs/") for n in nomes)
+        import sqlite3, tempfile, os
+        tmp = os.path.join(tempfile.mkdtemp(), "t.db")
+        open(tmp, "wb").write(zf.read("talentos.db"))
+        assert sqlite3.connect(tmp).execute("SELECT COUNT(*) FROM users").fetchone()[0] >= 2
+    assert adm.get("/api/admin/backups/..%2F..%2Fetc%2Fpasswd").status_code == 404
+    # retenção de backups
+    app.config["BACKUP_MANTER"] = 2
+    import time
+    for _ in range(3):
+        time.sleep(1.05)
+        adm.post("/api/admin/backups", headers=H)
+    assert len(adm.get("/api/admin/backups").json["itens"]) == 2
+
+
+def test_rotinas_agendadas(app):
+    from app import rotinas
+    with app.app_context():
+        feito = rotinas.executar_pendentes(forcar_hora=11)
+        assert "backup" in feito and "retencao" in feito and "resumo" in feito and "lgpd_importados" in feito
+        # mesma rodada não executa de novo (outro processo do servidor)
+        assert rotinas.executar_pendentes(forcar_hora=11) == {}
+
+
+def test_lgpd_importados_e_retencao(app):
+    adm = _admin(app)
+    imp = _importa(adm, CV)
+    sem_email = _importa(adm, "PEDRO ALVES NUNES\nCarpina\nEnsino medio completo. Repositor de mercadorias 2019 - 2022.\n" * 3)
+    p = adm.get("/api/admin/lgpd").json
+    assert p["importados_pendentes"] == 1 and p["ajustes"]["retencao_meses"] == 24
+    # importado antes do recurso existir não recebe pela rotina automática, só pelo botão
+    with app.app_context():
+        from app.db import get_db
+        from app import lgpd
+        get_db().execute("UPDATE configuracoes SET valor = '2999-01-01T00:00:00Z' WHERE chave = 'lgpd_auto_desde'")
+        get_db().commit()
+        assert lgpd.avisar_importados(somente_novos=True) == 0
+    assert adm.get("/api/admin/lgpd").json["importados_pendentes_antigos"] == 1
+    r = adm.post("/api/admin/lgpd/avisar-importados", headers=H).json
+    assert r["enviados"] == 1 and r["importados_pendentes"] == 0
+    msg = [m for m in app.extensions["outbox"] if m["para"] == "jose.carlos@email.com"][-1]
+    assert "Banco de Talentos" in msg["assunto"]
+    token = re.search(r"/dados\?acao=manter&t=(\S+)", msg["texto"]).group(1)
+    pub = app.test_client()
+    assert pub.post("/api/publico/dados", headers=H, json={"t": token, "acao": "ver"}).json["nome"] == "Jose"
+    assert pub.post("/api/publico/dados", headers=H, json={"t": token, "acao": "manter"}).json["ok"]
+    assert adm.get("/api/admin/lgpd").json["importados_confirmaram"] == 1
+    assert pub.post("/api/publico/dados", headers=H, json={"t": "x", "acao": "manter"}).status_code == 400
+    # retenção: perfis "velhos"
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        velho = "2023-01-01T00:00:00Z"
+        for uid in (imp["candidato_id"], sem_email["candidato_id"]):
+            db.execute("UPDATE users SET created_at = ?, ultimo_login = NULL WHERE id = ?", (velho, uid))
+            db.execute("UPDATE candidatos SET updated_at = ?, consentimento_em = NULL WHERE user_id = ?", (velho, uid))
+        db.commit()
+    r = adm.post("/api/admin/lgpd/retencao", headers=H).json
+    assert r["excluidos"] == 1 and r["avisados"] == 1  # sem e-mail: exclui; com e-mail: avisa 30 dias antes
+    assert adm.get(f"/api/recrutamento/candidatos/{sem_email['candidato_id']}").status_code == 404
+    aviso = [m for m in app.extensions["outbox"] if m["para"] == "jose.carlos@email.com"][-1]
+    assert "inatividade" in aviso["assunto"]
+    # titular pede exclusão pelo link
+    t2 = re.search(r"/dados\?acao=manter&t=(\S+)", aviso["texto"]).group(1)
+    assert pub.post("/api/publico/dados", headers=H, json={"t": t2, "acao": "excluir"}).json["excluido"]
+    assert adm.get(f"/api/recrutamento/candidatos/{imp['candidato_id']}").status_code == 404
+
+
+def test_entrevistas_prazo_notas(app):
+    adm = _admin(app)
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Vendedor(a)", "area_id": areas["Vendas / Atendimento"],
+                                                             "encerra_em": "2099-12-31"}).json
+    assert v["inscricoes_abertas"]
+    c = _candidato(app, "ana.lima@ex.com", "Ana Lima Souza", [areas["Vendas / Atendimento"]])
+    r = c.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H, json={"origem": "whatsapp"})
+    assert r.status_code == 200, r.json
+    cid = adm.get(f"/api/recrutamento/vagas/{v['id']}/candidatos").json["candidatos"][0]["candidatura_id"]
+    # agendar entrevista: muda etapa e envia convite .ics
+    r = adm.post(f"/api/recrutamento/candidaturas/{cid}/entrevistas", headers=H,
+                 json={"inicio": "2099-01-10T14:30", "duracao_min": 40, "modalidade": "presencial", "local": "Sala RH, piso L2"})
+    assert r.status_code == 200, r.json
+    eid = r.json["entrevista"]["id"]
+    assert r.json["avisado"] and r.json["status"] == "entrevista"
+    convite = [m for m in app.extensions["outbox"] if m["para"] == "ana.lima@ex.com"][-1]
+    assert convite["anexos"] == ["entrevista.ics"] and "14:30" in convite["texto"]
+    with app.app_context():
+        from app.entrevistas import gerar_ics
+        ics = gerar_ics({"id": eid, "inicio": "2099-01-10T14:30", "duracao_min": 40, "modalidade": "presencial",
+                         "local": "Sala; RH", "observacao": ""}, "Vendedor(a)", "Loja X", "ana.lima@ex.com").decode()
+        assert "DTSTART:20990110T173000Z" in ics and "DTEND:20990110T181000Z" in ics and r"Sala\; RH" in ics
+    # candidato vê e pede outro horário; recrutador é avisado
+    minhas = c.get("/api/candidato/candidaturas").json
+    assert minhas[0]["entrevistas"][0]["id"] == eid and minhas[0]["status"] == "entrevista"
+    assert c.post(f"/api/candidato/entrevistas/{eid}/responder", headers=H, json={"resposta": "remarcar"}).status_code == 400
+    r = c.post(f"/api/candidato/entrevistas/{eid}/responder", headers=H, json={"resposta": "remarcar", "mensagem": "Só à tarde"})
+    assert r.json["status"] == "remarcar"
+    assert any(m["para"] == "admin@shoppingcarpina.com.br" and "outro horário" in m["assunto"] for m in app.extensions["outbox"])
+    r = adm.put(f"/api/recrutamento/entrevistas/{eid}", headers=H, json={"acao": "remarcar", "inicio": "2099-01-11T15:00"})
+    assert r.json["entrevista"]["sequencia"] == 1 and r.json["entrevista"]["status"] == "agendada"
+    assert c.post(f"/api/candidato/entrevistas/{eid}/responder", headers=H, json={"resposta": "confirmar"}).json["status"] == "confirmada"
+    # outro candidato não mexe
+    c2 = _candidato(app, "bia@ex.com", "Bia Costa", [])
+    assert c2.post(f"/api/candidato/entrevistas/{eid}/responder", headers=H, json={"resposta": "confirmar"}).status_code == 404
+    # anotações, marcadores e favoritos
+    uid = minhas[0] and adm.get(f"/api/recrutamento/vagas/{v['id']}/candidatos").json["candidatos"][0]["id"]
+    assert adm.post(f"/api/recrutamento/candidatos/{uid}/notas", headers=H, json={"texto": "Ótima entrevista"}).json[0]["minha"]
+    assert adm.put(f"/api/recrutamento/candidatos/{uid}/marcadores", headers=H,
+                   json={"marcadores": ["Bom atendimento", "bom atendimento", " Inglês "]}).json["marcadores"] == ["Bom atendimento", "Inglês"]
+    assert adm.post(f"/api/recrutamento/candidatos/{uid}/favorito", headers=H).json["favorito"]
+    perfil = adm.get(f"/api/recrutamento/candidatos/{uid}").json
+    assert perfil["favorito"] and perfil["notas"][0]["texto"] == "Ótima entrevista" and "Inglês" in perfil["marcadores"]
+    b = adm.get("/api/recrutamento/banco?marcador=Inglês&somente_banco=0").json
+    assert b["total"] == 1 and b["itens"][0]["favorito"] and b["itens"][0]["marcadores"] == ["Bom atendimento", "Inglês"]
+    assert adm.get("/api/recrutamento/banco?favoritos=1&somente_banco=0").json["total"] == 1
+    assert adm.get("/api/recrutamento/marcadores").json[0]["total"] == 1
+    # prazo: vence ontem -> some do site, bloqueia inscrição e avisa quem publicou (1 vez)
+    with app.app_context():
+        from app.db import get_db
+        get_db().execute("UPDATE vagas SET encerra_em = '2020-01-01' WHERE id = ?", (v["id"],))
+        get_db().commit()
+    pub = app.test_client()
+    assert all(x["id"] != v["id"] for x in pub.get("/api/publico/vagas").json)
+    assert pub.get(f"/api/publico/vagas/{v['id']}").json["inscricoes_abertas"] is False
+    assert c2.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H, json={}).json["erro"].startswith("As inscrições")
+    with app.app_context():
+        from app import rotinas
+        assert rotinas.avisar_prazos() == 1 and rotinas.avisar_prazos() == 0
+    assert any("Inscrições encerradas" in m["assunto"] for m in app.extensions["outbox"])
+    # relatório: funil e origem
+    rel = adm.get("/api/admin/relatorios?dias=30").json
+    assert rel["funil"]["total"] == 1 and rel["funil"]["entrevista"] == 1
+    assert rel["origem_candidaturas"][0] == {"origem": "whatsapp", "total": 1}
+    assert rel["entrevistas"]["agendadas"] == 1
+    assert "Vendedor(a)" in adm.get("/api/admin/relatorios.csv?dias=30").data.decode("utf-8-sig")
+    # resumo diário para quem tem candidaturas novas
+    with app.app_context():
+        from app import rotinas
+        assert rotinas.resumo_diario() >= 1
+    resumo = [m for m in app.extensions["outbox"] if "Resumo do dia" in m["assunto"]][-1]
+    assert "Ana Lima Souza" in resumo["texto"]
+    adm.put("/api/auth/preferencias", headers=H, json={"receber_resumo": False})
+    with app.app_context():
+        from app import rotinas
+        assert rotinas.resumo_diario() == 0
+
+
+def test_duplicados(app):
+    adm = _admin(app)
+    a = _importa(adm, "MARCOS VINICIUS ROCHA\nCarpina | (81) 99999-1234\nEnsino medio completo. Vendedor 2019 - 2023.\n" * 2)
+    c = _candidato(app, "marcos.rocha@ex.com", "Marcos Vinicius Rocha", [])
+    c.put("/api/candidato/perfil", headers=H, json={"telefone": "81 99999-1234", "cidade": "", "escolaridade": "medio"})
+    grupos = adm.get("/api/admin/duplicados").json
+    assert len(grupos) == 1 and len(grupos[0]["perfis"]) == 2
+    principal = grupos[0]["perfis"][0]
+    assert principal["tem_login"]  # conta com senha vem primeiro
+    adm.post(f"/api/recrutamento/candidatos/{a['candidato_id']}/notas", headers=H, json={"texto": "Veio do e-mail"})
+    assert adm.post("/api/admin/duplicados/mesclar", headers=H,
+                    json={"principal": a["candidato_id"], "outro": principal["id"]}).status_code == 400
+    r = adm.post("/api/admin/duplicados/mesclar", headers=H, json={"principal": principal["id"], "outro": a["candidato_id"]})
+    assert r.status_code == 200, r.json
+    assert r.json["tem_cv"] and r.json["cidade"] == "Carpina"
+    assert adm.get(f"/api/recrutamento/candidatos/{principal['id']}").json["notas"][0]["texto"] == "Veio do e-mail"
+    assert adm.get("/api/admin/duplicados").json == []
+
+
+def test_google_vagas_e_rate_limit(monkeypatch, tmp_path):
+    estatico = tmp_path / "static"
+    estatico.mkdir()
+    (estatico / "index.html").write_text("<html><head><title>Talentos</title></head><body></body></html>")
+    monkeypatch.setenv("STATIC_DIR", str(estatico))
+    app = create_app({"DATA_DIR": tempfile.mkdtemp(), "TESTING": True, "COOKIE_SECURE": False,
+                      "ADMIN_EMAIL": "admin@shoppingcarpina.com.br", "ADMIN_PASSWORD": "Admin12345"})
+    adm = _admin(app)
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Caixa </script>", "descricao": "Atender <b>clientes</b>",
+                                                             "tipo_contrato": "clt", "encerra_em": "2099-05-01"}).json
+    pub = app.test_client()
+    html = pub.get(f"/vagas/{v['id']}").data.decode()
+    import json as _json
+    bloco = re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S).group(1)
+    d = _json.loads(bloco)
+    assert d["@type"] == "JobPosting" and d["validThrough"].startswith("2099-05-01") and d["employmentType"] == "FULL_TIME"
+    assert "&lt;b&gt;" in d["description"] and "</script>" not in bloco
+    assert f"/vagas/{v['id']}" in pub.get("/sitemap.xml").data.decode()
+    assert "Sitemap:" in pub.get("/robots.txt").data.decode()
+    assert 'name="robots" content="noindex"' in pub.get("/vagas/99999").data.decode()
+    with app.test_request_context():
+        from app.security import rate_limit
+        assert all(rate_limit("teste:1.2.3.4", 3, 60) for _ in range(3))
+        assert not rate_limit("teste:1.2.3.4", 3, 60)
+        assert rate_limit("teste:5.6.7.8", 3, 60)

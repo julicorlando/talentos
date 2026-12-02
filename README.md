@@ -65,3 +65,19 @@ O manual pede **Speak-TF Bold** (títulos) e **Frutiger 57 Condensed** (textos).
 ## LGPD
 
 A política em `/privacidade` é um **texto-base** — revise com o jurídico/DPO antes de publicar.
+
+## Rotinas automáticas, LGPD e backups
+
+Uma rotina interna roda a cada 5 minutos (uma única execução por período, mesmo com vários processos do Gunicorn):
+
+| Quando (horário de Carpina) | O quê |
+|---|---|
+| a cada hora | vagas com prazo vencido: inscrições encerram e quem publicou recebe um aviso; limpeza do controle de tentativas |
+| 3h (`BACKUP_HORA`) | backup completo (banco + currículos) em `BACKUP_DIR` (padrão `/data/backups`), mantendo `BACKUP_MANTER` cópias |
+| 4h | retenção LGPD: avisa 30 dias antes e exclui perfis inativos pelo prazo configurado (padrão 2 anos) |
+| 8h | resumo diário por e-mail para admin, lojistas e setores (só quando há novidade) |
+| 10h | aviso LGPD aos currículos importados que ainda não foram avisados (pode desligar no painel) |
+
+`ROTINAS=0` desliga tudo. Backups podem ser baixados em **Admin → Backups**; cada .zip traz um LEIA-ME com o passo a passo para restaurar.
+
+As vagas abertas saem em `/sitemap.xml` com dados estruturados `JobPosting` (Google for Jobs). Defina `ENDERECO_RUA` e `ENDERECO_CEP` para o Google mostrar o endereço completo.

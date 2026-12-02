@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 
 from ..db import agora, q, x
 from ..security import erro, ip_cliente, le_token, usuario_atual
+from ..rotinas import inscricoes_abertas_sql
 from ..servicos import SQL_VAGA, formata_vaga, opcoes
 
 bp = Blueprint("publico", __name__, url_prefix="/api/publico")
@@ -14,7 +15,7 @@ def get_opcoes():
 
 @bp.get("/vagas")
 def vagas():
-    sql = SQL_VAGA + " WHERE v.status = 'aberta'"
+    sql = SQL_VAGA + " WHERE " + inscricoes_abertas_sql("v")
     params = []
     area = request.args.get("area", type=int)
     if area:
@@ -41,8 +42,8 @@ def vaga(vid):
 @bp.get("/resumo")
 def resumo():
     return jsonify({
-        "vagas_abertas": q("SELECT COUNT(*) n FROM vagas WHERE status = 'aberta'", one=True)["n"],
-        "lojas_contratando": q("SELECT COUNT(DISTINCT loja_id) n FROM vagas WHERE status = 'aberta'", one=True)["n"],
+        "vagas_abertas": q("SELECT COUNT(*) n FROM vagas v WHERE " + inscricoes_abertas_sql("v"), one=True)["n"],
+        "lojas_contratando": q("SELECT COUNT(DISTINCT loja_id) n FROM vagas v WHERE " + inscricoes_abertas_sql("v"), one=True)["n"],
     })
 
 
@@ -62,7 +63,45 @@ def aviso():
     return erro("Ação inválida.")
 
 
-ORIGENS = {"whatsapp", "instagram", "facebook", "linkedin", "telegram", "link", "google", "email", "site", "direto", "outro"}
+@bp.post("/aviso-resumo")
+def sair_resumo():
+    data = le_token((request.get_json(silent=True) or {}).get("t") or "", "resumo")
+    if not data:
+        return erro("Link inválido ou expirado. Ajuste em Minha conta.", 400)
+    x("UPDATE users SET receber_resumo = 0 WHERE id = ?", (data["uid"],))
+    return jsonify({"ok": True, "mensagem": "Pronto. Você não vai mais receber o resumo diário por e-mail."})
+
+
+@bp.post("/dados")
+def dados_titular():
+    """LGPD: o titular (importado ou avisado por inatividade) escolhe continuar no banco ou excluir os dados."""
+    from ..lgpd import excluir_candidato
+    from ..security import auditar
+    d = request.get_json(silent=True) or {}
+    data = le_token(d.get("t") or "", "lgpd")
+    if not data:
+        return erro("Link inválido ou expirado. Se tiver conta, entre no seu perfil; se não, fale com o shopping.", 400)
+    u = q("""SELECT u.id, u.nome, u.email, u.senha_hash, cd.origem FROM users u JOIN candidatos cd ON cd.user_id = u.id
+             WHERE u.id = ? AND u.role = 'candidato'""", (data["uid"],), one=True)
+    if not u:
+        return jsonify({"ok": True, "excluido": True, "mensagem": "Seus dados já foram excluídos do Banco de Talentos."})
+    acao = d.get("acao")
+    if acao == "ver":
+        return jsonify({"ok": True, "nome": u["nome"].split(" ")[0], "tem_conta": u["senha_hash"] != "!",
+                        "email": u["email"]})
+    if acao == "manter":
+        x("UPDATE candidatos SET consentimento_em = ?, retencao_aviso_em = NULL WHERE user_id = ?", (agora(), u["id"]))
+        auditar("titular_manteve_dados", f"candidato:{u['id']}")
+        return jsonify({"ok": True, "mensagem": "Obrigado! Seu currículo continua no Banco de Talentos do Shopping Carpina."})
+    if acao == "excluir":
+        excluir_candidato(u["id"])
+        auditar("titular_excluiu_dados", f"candidato:{u['id']}", "pelo link do e-mail")
+        return jsonify({"ok": True, "excluido": True, "mensagem": "Pronto. Seus dados e seu currículo foram excluídos."})
+    return erro("Ação inválida.")
+
+
+ORIGENS = {"whatsapp", "instagram", "facebook", "linkedin", "telegram", "link", "google", "email", "site", "direto", "outro",
+           "aviso"}
 ROBOS = ("bot", "crawler", "spider", "preview", "facebookexternalhit", "whatsapp/", "telegrambot", "slurp", "headless")
 
 

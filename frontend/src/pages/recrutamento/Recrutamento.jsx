@@ -45,7 +45,7 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
           <option value="">Não exigida</option>{opcoes?.escolaridades.map((t) => <option key={t.valor} value={t.valor}>{t.label}</option>)}</select></Campo>
         <Campo label="Remuneração (opcional)"><input className="input" value={f.salario} onChange={set('salario')} placeholder="Ex.: R$ 1.600 + comissão" /></Campo>
         <Campo label="Quantidade de vagas"><input className="input" type="number" min={1} value={f.quantidade} onChange={set('quantidade')} /></Campo>
-        <Campo label="Inscrições até (opcional)"><input className="input" type="date" value={(f.encerra_em || '').slice(0, 10)} onChange={set('encerra_em')} /></Campo>
+        <Campo label="Inscrições até (opcional)" ajuda="Depois desta data a vaga sai do site e para de receber inscrições; você recebe um aviso e continua o processo."><input className="input" type="date" value={(f.encerra_em || '').slice(0, 10)} onChange={set('encerra_em')} /></Campo>
         <Campo label="Situação"><select className="input" value={f.status} onChange={set('status')}>
           <option value="aberta">Aberta</option><option value="pausada">Pausada</option><option value="encerrada">Encerrada</option></select></Campo>
         {vaga && vaga.status !== 'encerrada' && f.status === 'encerrada' && <label className="check span-2" style={{ background: '#fff8dc', padding: '10px 12px', borderRadius: 4 }}>
@@ -88,7 +88,7 @@ export function VagasGestao({ base }) {
             <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja / setor</th>}<th>Área</th><th title="Pessoas que abriram a página da vaga">Viram</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
             <tbody>{dados.map((v) => (
               <tr key={v.id} className="clicavel" onClick={() => navegar(`${base}/vagas/${v.id}`)}>
-                <td><div className="row" style={{ gap: 8 }}><b>{v.titulo}</b>{v.pcd && <SeloPcD />}{v.confidencial && <span className="tag navy">confidencial</span>}</div></td>
+                <td><div className="row" style={{ gap: 8 }}><b>{v.titulo}</b>{v.pcd && <SeloPcD />}{v.confidencial && <span className="tag navy">confidencial</span>}{v.status === 'aberta' && !v.inscricoes_abertas && <span className="tag laranja">inscrições encerradas</span>}</div></td>
                 {usuario.role === 'admin' && <td>{v.loja_nome || 'Administração'}</td>}
                 <td>{v.area_nome || '—'}</td>
                 <td>{v.pessoas_viram}</td>
@@ -115,6 +115,7 @@ export function VagaCandidatos({ id, base }) {
   const [aberto, setAberto] = useState(null)
   const [editando, setEditando] = useState(false)
   const [compartilhar, setCompartilhar] = useState(false)
+  const [agendar, setAgendar] = useState(null)
   const { dados: avisos, recarregar: recarregarAvisos } = useDados(() => (usuario.role === 'admin' ? api.get(`/recrutamento/vagas/${id}/avisos`) : Promise.resolve(null)), [id])
   if (carregando && !dados) return <Carregando />
   if (erro) return <Alerta>{erro}</Alerta>
@@ -135,6 +136,7 @@ export function VagaCandidatos({ id, base }) {
       <div className="cabecalho">
         <div><div className="row" style={{ gap: 10 }}><h1>{vaga.titulo}</h1>{vaga.pcd && <SeloPcD grande />}</div><div className="muted">{vaga.loja_nome || 'Administração'} · {vaga.area_nome || 'Sem área'} · <Status valor={vaga.status} label={vaga.status} /></div></div>
         <span className="spacer" />
+        {vaga.status === 'aberta' && !vaga.inscricoes_abertas && <span className="tag laranja">Inscrições encerradas em {dataBR(vaga.encerra_em + 'T12:00:00')}</span>}
         {vaga.status === 'aberta' && <button className="btn sec" onClick={() => setCompartilhar(true)}>Compartilhar</button>}
         {vaga.status === 'aberta' && avisos?.pendentes > 0 && <button className="btn sec" title="Candidatos compatíveis com currículo desatualizado"
           onClick={async () => { const r = await api.post(`/recrutamento/vagas/${id}/avisos`); toast(`${r.enviados} candidato(s) avisado(s) por e-mail.`); recarregarAvisos() }}>
@@ -158,14 +160,17 @@ export function VagaCandidatos({ id, base }) {
       {lista.length === 0 ? <div style={{ marginTop: 16 }}><Vazio>Nenhuma candidatura {filtro ? 'nesta situação' : 'ainda'}.</Vazio></div> : (
         <div className="cartao tabela-wrap" style={{ marginTop: 16 }}>
           <table className="tabela">
-            <thead><tr><th>Aderência</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Etapa do processo</th></tr></thead>
+            <thead><tr><th>Aderência</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Entrevista</th><th>Etapa do processo</th></tr></thead>
             <tbody>{lista.map((c) => (
               <tr key={c.candidatura_id} className="clicavel" onClick={() => setAberto(c.id)}>
                 <td><Score valor={c.score} motivos={c.motivos} /></td>
-                <td><b>{c.nome}</b><div className="small muted">{c.motivos.slice(0, 2).join(' · ')}</div></td>
+                <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b><div className="small muted">{c.motivos.slice(0, 2).join(' · ')}</div></td>
                 <td>{c.cidade}</td>
                 <td>{c.escolaridade_label}</td>
                 <td>{c.tem_cv ? <a href={`/api/recrutamento/candidatos/${c.id}/cv`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a> : '—'}</td>
+                <td onClick={(e) => e.stopPropagation()} style={{ minWidth: 150 }}>
+                  {c.entrevista ? <button className="link-btn" onClick={() => setAgendar(c)}><EntrevistaResumo e={c.entrevista} /></button>
+                    : !['reprovada', 'desistiu', 'aprovada'].includes(c.status) && <button className="btn sec sm" onClick={() => setAgendar(c)}>Agendar</button>}</td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                     <select className="input" style={{ padding: '6px 8px', minWidth: 170 }} value={c.status} onChange={(e) => mudarStatus(c, e.target.value)} aria-label="Etapa">
@@ -181,6 +186,7 @@ export function VagaCandidatos({ id, base }) {
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => { setAberto(null); recarregar() }} />}
       {editando && <VagaForm vaga={vaga} onFechar={() => setEditando(false)} onSalvo={() => { setEditando(false); recarregar() }} />}
+      {agendar && <AgendarEntrevista candidatura={agendar} onFechar={() => setAgendar(null)} onSalvo={(msg) => { setAgendar(null); toast(msg); recarregar() }} />}
       {compartilhar && <Modal titulo="Compartilhar vaga" onFechar={() => setCompartilhar(false)} largura={560}>
         <p className="muted" style={{ margin: 0 }}>Divulgue <b>{vaga.titulo}</b>. O link abre a página pública da vaga, com título e imagem na prévia.</p>
         <Compartilhar vaga={vaga} compacto /></Modal>}
@@ -192,7 +198,7 @@ export function VagaCandidatos({ id, base }) {
 export function CandidatoGaveta({ id, onFechar, onAlterado }) {
   const { usuario } = useAuth()
   const toast = useToast()
-  const { dados: c, carregando, erro } = useDados(() => api.get(`/recrutamento/candidatos/${id}`), [id])
+  const { dados: c, carregando, erro, setDados } = useDados(() => api.get(`/recrutamento/candidatos/${id}`), [id])
   const [excluir, setExcluir] = useState(false)
   const [disponibilizar, setDisponibilizar] = useState(false)
   const [revisarUm, setRevisarUm] = useState(false)
@@ -204,6 +210,9 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
         {c.email && !c.email.endsWith('@importado.invalid') && <a className="btn sm" href={`mailto:${c.email}`}>E-mail</a>}
         {wpp && c.whatsapp && <a className="btn sm" href={wpp} target="_blank" rel="noreferrer">WhatsApp</a>}
         {usuario.role === 'admin' && <button className="btn sec sm" style={{ background: '#fff' }} onClick={() => setDisponibilizar(true)}>Disponibilizar para usuário</button>}
+        <button className="btn sec sm" style={{ background: '#fff' }} aria-pressed={c.favorito}
+          onClick={async () => { const r = await api.post(`/recrutamento/candidatos/${id}/favorito`); setDados({ ...c, favorito: r.favorito }); onAlterado?.() }}>
+          {c.favorito ? '★ Favorito' : '☆ Favoritar'}</button>
       </>}>
       {carregando ? <Carregando /> : erro ? <Alerta>{erro}</Alerta> : (
         <>
@@ -231,8 +240,11 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
           {c.resumo && <div><h3>Resumo</h3><p className="texto-longo">{c.resumo}</p></div>}
           {c.experiencias && <div><h3>Experiências</h3><p className="texto-longo">{c.experiencias}</p></div>}
           {c.habilidades && <div><h3>Habilidades</h3><div className="tags">{c.habilidades.split(',').filter((h) => h.trim()).map((h) => <span key={h} className="tag">{h.trim()}</span>)}</div></div>}
+          <AnotacoesPerfil c={c} id={id} onMudou={(novo) => { setDados({ ...c, ...novo }); onAlterado?.() }} />
           {c.candidaturas?.length > 0 && <div><h3>Candidaturas{usuario.role === 'lojista' ? ' na sua loja' : usuario.role === 'interno' ? ' no seu setor' : ''}</h3>
-            <table className="tabela"><tbody>{c.candidaturas.map((x) => <tr key={x.id}><td>{x.titulo}<div className="small muted">{x.loja_nome}</div></td><td>{dataBR(x.created_at)}</td><td><Status valor={x.status} label={x.status_label} /></td></tr>)}</tbody></table></div>}
+            <table className="tabela"><tbody>{c.candidaturas.map((x) => <tr key={x.id}><td>{x.titulo}<div className="small muted">{x.loja_nome}</div>
+              {x.entrevistas?.filter((e) => e.status !== 'cancelada').map((e) => <div key={e.id} className="small"><EntrevistaResumo e={e} /></div>)}</td>
+              <td>{dataBR(x.created_at)}</td><td><Status valor={x.status} label={x.status_label} /></td></tr>)}</tbody></table></div>}
           {usuario.role === 'admin' && (
             <div className="row" style={{ borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
               <span className="small muted">Administração:</span>
@@ -257,13 +269,14 @@ export function BancoTalentos({ query }) {
   const { usuario, opcoes } = useAuth()
   const admin = usuario.role === 'admin'
   const [f, setF] = useState({ q: '', area: '', escolaridade: '', turno: '', cidade: '', disponibilidade_imediata: false,
-    primeiro_emprego: false, pcd: false, com_cv: false, origem: '', setor: '', meu_setor: false, vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
+    primeiro_emprego: false, pcd: false, com_cv: false, origem: '', setor: '', meu_setor: false, marcador: '', favoritos: false, vaga_id: query.get('vaga_id') || '', somente_banco: admin ? '0' : '1' })
   const [pagina, setPagina] = useState(1)
   const [aberto, setAberto] = useState(null)
   const [revisar, setRevisar] = useState(false)
   const [limpar, setLimpar] = useState(false)
   const fAtrasado = useAtraso(f)
   const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
+  const { dados: marcadores } = useDados(() => api.get('/recrutamento/marcadores'))
   const { dados, carregando, erro, recarregar } = useDados(() => api.get('/recrutamento/banco' + qs({ ...fAtrasado, pagina })), [fAtrasado, pagina])
   const set = (k) => (e) => { setPagina(1); setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }) }
 
@@ -290,12 +303,15 @@ export function BancoTalentos({ query }) {
           {usuario.role === 'interno'
             ? <Campo label="Setor"><label className="check" style={{ marginTop: 10 }}><input type="checkbox" checked={f.meu_setor} onChange={set('meu_setor')} />Só sugeridos para {usuario.loja_nome}</label></Campo>
             : <Campo label="Setor sugerido pela análise"><select className="input" value={f.setor} onChange={set('setor')}><option value="">Qualquer</option>{opcoes?.setores?.map((x) => <option key={x}>{x}</option>)}</select></Campo>}
+          <Campo label="Marcador"><select className="input" value={f.marcador} onChange={set('marcador')}><option value="">Qualquer</option>
+            {marcadores?.map((m) => <option key={m.marcador} value={m.marcador}>{m.marcador} ({m.total})</option>)}</select></Campo>
           <Campo label="Origem"><select className="input" value={f.origem} onChange={set('origem')}><option value="">Todos</option><option value="cadastro">Cadastrados no site</option><option value="importado">Importados de PDF</option></select></Campo>
           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', paddingBottom: 8 }}>
             <label className="check"><input type="checkbox" checked={f.disponibilidade_imediata} onChange={set('disponibilidade_imediata')} />Disponível já</label>
             <label className="check"><input type="checkbox" checked={f.primeiro_emprego} onChange={set('primeiro_emprego')} />Primeiro emprego</label>
             <label className="check"><input type="checkbox" checked={f.pcd} onChange={set('pcd')} />PcD</label>
             <label className="check"><input type="checkbox" checked={f.com_cv} onChange={set('com_cv')} />Com currículo PDF</label>
+            <label className="check"><input type="checkbox" checked={f.favoritos} onChange={set('favoritos')} />★ Só meus favoritos</label>
             {admin && <label className="check"><input type="checkbox" checked={f.somente_banco === '1'} onChange={(e) => setF({ ...f, somente_banco: e.target.checked ? '1' : '0' })} />Só quem está no banco</label>}
           </div>
         </div>
@@ -310,7 +326,8 @@ export function BancoTalentos({ query }) {
                 <tbody>{dados.itens.map((c) => (
                   <tr key={c.id} className="clicavel" onClick={() => setAberto(c.id)}>
                     {f.vaga_id && <td><Score valor={c.score} motivos={c.motivos} /></td>}
-                    <td><b>{c.nome}</b>{c.importado && <span className="tag amarelo" style={{ marginLeft: 6 }}>PDF</span>}<div className="small muted">{c.cidade}{c.bairro ? ` · ${c.bairro}` : ''}</div></td>
+                    <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b>{c.importado && <span className="tag amarelo" style={{ marginLeft: 6 }}>PDF</span>}<div className="small muted">{c.cidade}{c.bairro ? ` · ${c.bairro}` : ''}</div>
+                      {c.marcadores?.length > 0 && <div className="tags" style={{ marginTop: 4 }}>{c.marcadores.map((m) => <span key={m} className="tag teal">{m}</span>)}</div>}</td>
                     <td className="small">{c.areas.join(', ')}{c.setores_sugeridos?.length > 0 && <div className="tags" style={{ marginTop: 4 }}>{c.setores_sugeridos.map((x) => <span key={x} className="tag amarelo">{x}</span>)}</div>}</td>
                     <td className="small">{c.escolaridade_label}</td>
                     <td className="small">{c.turnos_lista.join(', ')}</td>
@@ -704,5 +721,103 @@ export function LimparNaoCurriculos({ onFechar, onAbrir }) {
       {etapa === 'confirmar' && <Alerta>Você vai apagar <b>definitivamente</b> {sel.length} registro(s) e os PDFs correspondentes. Essa ação não pode ser desfeita.</Alerta>}
       {etapa === 'fim' && <Alerta tipo="ok">{apagados} registro(s) que não eram currículos foram apagados. A ação ficou registrada na auditoria.</Alerta>}
     </Modal>
+  )
+}
+
+
+// ------------------------------------------------------------------ entrevistas
+const MODALIDADE = { presencial: 'Presencial', video: 'Vídeo', telefone: 'Telefone' }
+const COR_ENTREVISTA = { agendada: 'navy', confirmada: 'verde', remarcar: 'laranja', realizada: 'teal', cancelada: '' }
+
+export function dataHoraLocal(inicio) {
+  if (!inicio) return ''
+  const [d, h] = inicio.split('T')
+  const [a, m, dia] = d.split('-')
+  return `${dia}/${m}/${a} ${h.slice(0, 5)}`
+}
+
+export function EntrevistaResumo({ e }) {
+  return <span className="small" style={{ textAlign: 'left' }}>📅 {dataHoraLocal(e.inicio)}<br />
+    <span className={'tag ' + (COR_ENTREVISTA[e.status] || '')}>{e.status_label}</span></span>
+}
+
+function AgendarEntrevista({ candidatura: c, onFechar, onSalvo }) {
+  const e = c.entrevista
+  const amanha = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+  const [f, setF] = useState(e ? { data: e.inicio.slice(0, 10), hora: e.inicio.slice(11, 16), duracao_min: e.duracao_min, modalidade: e.modalidade, local: e.local || '', observacao: e.observacao || '' }
+    : { data: amanha, hora: '10:00', duracao_min: 30, modalidade: 'presencial', local: '', observacao: '' })
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const set = (k) => (ev) => setF({ ...f, [k]: ev.target.value })
+  const corpo = () => ({ inicio: `${f.data}T${f.hora}`, duracao_min: f.duracao_min, modalidade: f.modalidade, local: f.local, observacao: f.observacao })
+  const executar = async (fn, msg) => {
+    setErro(''); setOcupado(true)
+    try { const r = await fn(); onSalvo(r.avisado ? `${msg} ${c.nome.split(' ')[0]} recebeu o convite por e-mail.` : msg) }
+    catch (ex) { setErro(ex.message) } finally { setOcupado(false) }
+  }
+  const ativa = e && !['cancelada', 'realizada'].includes(e.status)
+  return (
+    <Modal titulo={`${ativa ? 'Entrevista' : 'Agendar entrevista'} — ${c.nome}`} onFechar={onFechar} largura={620} rodape={<>
+      {ativa && <button className="btn ghost" disabled={ocupado} onClick={() => executar(() => api.put(`/recrutamento/entrevistas/${e.id}`, { acao: 'realizada' }), 'Entrevista marcada como realizada.')}>Marcar como realizada</button>}
+      {ativa && <button className="btn perigo" disabled={ocupado} onClick={() => executar(() => api.put(`/recrutamento/entrevistas/${e.id}`, { acao: 'cancelar' }), 'Entrevista cancelada.')}>Cancelar entrevista</button>}
+      <span className="spacer" />
+      <button className="btn sec" onClick={onFechar}>Fechar</button>
+      <button className="btn" disabled={ocupado} onClick={() => executar(() => (ativa ? api.put(`/recrutamento/entrevistas/${e.id}`, { acao: 'remarcar', ...corpo() }) : api.post(`/recrutamento/candidaturas/${c.candidatura_id}/entrevistas`, corpo())), ativa ? 'Entrevista remarcada.' : 'Entrevista agendada.')}>
+        {ocupado ? 'Salvando…' : ativa ? 'Remarcar e avisar' : 'Agendar e enviar convite'}</button>
+    </>}>
+      {e && <Alerta tipo={e.status === 'remarcar' ? 'aviso' : 'info'}>Situação: <b>{e.status_label}</b> · {dataHoraLocal(e.inicio)}{e.resposta && <div style={{ marginTop: 6 }}>Mensagem do candidato: “{e.resposta}”</div>}</Alerta>}
+      <div className="grid-3" style={{ marginTop: 12 }}>
+        <Campo label="Data"><input className="input" type="date" value={f.data} onChange={set('data')} /></Campo>
+        <Campo label="Horário"><input className="input" type="time" value={f.hora} onChange={set('hora')} /></Campo>
+        <Campo label="Duração"><select className="input" value={f.duracao_min} onChange={set('duracao_min')}>{[15, 20, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} min</option>)}</select></Campo>
+        <Campo label="Formato"><select className="input" value={f.modalidade} onChange={set('modalidade')}>{Object.entries(MODALIDADE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Campo>
+        <Campo label={f.modalidade === 'video' ? 'Link da chamada' : f.modalidade === 'telefone' ? 'Quem liga / número' : 'Local'} className="span-2">
+          <input className="input" placeholder={f.modalidade === 'presencial' ? 'Ex.: Loja X, piso L1 — procurar a gerente Maria' : ''} value={f.local} onChange={set('local')} /></Campo>
+        <Campo label="Orientações ao candidato (opcional)" className="span-3"><textarea className="input" placeholder="Ex.: levar documento com foto e carteira de trabalho" value={f.observacao} onChange={set('observacao')} /></Campo>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>O candidato recebe um e-mail com o convite para a agenda do celular (.ics) e pode confirmar ou pedir outro horário pelo portal. Horário de Carpina.</p>
+      <Alerta>{erro}</Alerta>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ anotações e marcadores do perfil
+function AnotacoesPerfil({ c, id, onMudou }) {
+  const toast = useToast()
+  const [texto, setTexto] = useState('')
+  const [novoMarcador, setNovoMarcador] = useState('')
+  const salvarMarcadores = async (lista) => { const r = await api.put(`/recrutamento/candidatos/${id}/marcadores`, { marcadores: lista }); onMudou({ marcadores: r.marcadores }) }
+  return (
+    <div className="cartao" style={{ background: '#f8fafb', marginBottom: 0 }}>
+      <h3 style={{ marginTop: 0 }}>Marcadores</h3>
+      <div className="tags">
+        {c.marcadores.map((m) => <span key={m} className="tag teal">{m} <button className="link-btn" aria-label={`Remover ${m}`} onClick={() => salvarMarcadores(c.marcadores.filter((x) => x !== m))}>×</button></span>)}
+        <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); if (novoMarcador.trim()) { salvarMarcadores([...c.marcadores, novoMarcador.trim()]); setNovoMarcador('') } }}>
+          <input className="input" style={{ padding: '4px 8px', width: 170 }} placeholder="Novo marcador…" maxLength={40} value={novoMarcador} onChange={(e) => setNovoMarcador(e.target.value)} />
+          <button className="btn sec sm">Adicionar</button></form>
+      </div>
+      <h3>Anotações internas</h3>
+      <form onSubmit={async (e) => { e.preventDefault(); if (!texto.trim()) return; const r = await api.post(`/recrutamento/candidatos/${id}/notas`, { texto }); onMudou({ notas: r }); setTexto(''); toast('Anotação salva.') }}>
+        <textarea className="input" style={{ minHeight: 60 }} maxLength={2000} placeholder="Ex.: ótima entrevista, disponível a partir de janeiro…" value={texto} onChange={(e) => setTexto(e.target.value)} />
+        <div className="row" style={{ marginTop: 6 }}><span className="small muted">Visível só para a equipe da sua loja/setor e para a administração. O candidato não vê.</span><span className="spacer" /><button className="btn sm" disabled={!texto.trim()}>Salvar anotação</button></div>
+      </form>
+      {c.notas.map((n) => <div key={n.id} style={{ borderTop: '1px solid var(--borda)', padding: '8px 0' }}>
+        <div className="small muted">{n.autor_nome} · {dataBR(n.created_at)}{n.minha && <> · <button className="link-btn" onClick={async () => onMudou({ notas: await api.del(`/recrutamento/notas/${n.id}`) })}>apagar</button></>}</div>
+        <div className="texto-longo">{n.texto}</div></div>)}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ preferência do resumo diário (equipe)
+export function ResumoPreferencia() {
+  const { usuario, setUsuario } = useAuth()
+  const toast = useToast()
+  return (
+    <div className="cartao">
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Resumo diário por e-mail</h2></div>
+      <label className="check"><input type="checkbox" checked={!!usuario.receber_resumo}
+        onChange={async (e) => { const r = await api.put('/auth/preferencias', { receber_resumo: e.target.checked }); setUsuario({ ...usuario, ...r }); toast('Preferência salva.') }} />
+        <span>Receber todo dia, às 8h, um resumo com as <b>novas candidaturas</b>, <b>respostas a entrevistas</b> e <b>currículos indicados</b> para mim (só quando houver novidade).</span></label>
+    </div>
   )
 }

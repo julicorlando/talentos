@@ -63,6 +63,20 @@ class Config:
     ANALISE_IA = _bool("ANALISE_IA", True)
     ANALISE_IA_MODELO = os.environ.get("ANALISE_IA_MODELO", "claude-haiku-5-5")
 
+    # Backups: pasta (padrão /data/backups), quantos manter e hora diária (horário de Carpina)
+    BACKUP_DIR = os.environ.get("BACKUP_DIR", "")
+    BACKUP_MANTER = int(os.environ.get("BACKUP_MANTER", "14"))
+    BACKUP_HORA = int(os.environ.get("BACKUP_HORA", "3"))
+
+    # Rotinas automáticas (backup, LGPD, prazos, resumo diário). ROTINAS=0 desliga.
+    ROTINAS = _bool("ROTINAS", True)
+
+    # Endereço da vaga para o Google (vagas de emprego)
+    ENDERECO_RUA = os.environ.get("ENDERECO_RUA", "")
+    ENDERECO_CEP = os.environ.get("ENDERECO_CEP", "")
+    ENDERECO_CIDADE = os.environ.get("ENDERECO_CIDADE", "Carpina")
+    ENDERECO_UF = os.environ.get("ENDERECO_UF", "PE")
+
     TESTING = _bool("TESTING", False)
 
 

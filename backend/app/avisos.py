@@ -45,7 +45,8 @@ def destinatarios(vaga_id, cfg=None):
     from .triagem import calcula
     cfg = cfg or config()
     vaga = q("SELECT v.*, a.nome AS area_nome FROM vagas v LEFT JOIN areas a ON a.id = v.area_id WHERE v.id = ?", (vaga_id,), one=True)
-    if not vaga or vaga["status"] != "aberta":
+    from .servicos import formata_vaga
+    if not vaga or not formata_vaga(vaga)["inscricoes_abertas"]:
         return vaga, []
     rows = q("""SELECT u.id, u.nome, u.email, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id
                 WHERE u.role = 'candidato' AND u.ativo = 1 AND u.email_verificado = 1 AND cd.origem = 'cadastro'

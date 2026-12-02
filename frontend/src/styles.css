@@ -381,3 +381,13 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .banco-card { background: linear-gradient(180deg, #f3faf9, #fff); border: 2px dashed #b9d9d5; }
 .banco-card::before { background: var(--g-amarelo) !important; }
 .banco-mini { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--borda); }
+
+/* botão com aparência de link (ações discretas em tabelas e listas) */
+.link-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--petroleo); cursor: pointer; text-align: left; }
+.link-btn:hover { text-decoration: underline; }
+.link-btn:focus-visible { outline: 2px solid var(--petroleo); outline-offset: 2px; }
+/* barras horizontais simples dos relatórios */
+.barra-rel { display: grid; grid-template-columns: 150px 1fr 54px; align-items: center; gap: 10px; margin: 6px 0; font-size: .92rem; }
+.barra-rel .fundo { background: #eef1f4; border-radius: 3px; height: 14px; overflow: hidden; }
+.barra-rel .fundo i { display: block; height: 100%; background: var(--petroleo); }
+.barra-rel b { text-align: right; }

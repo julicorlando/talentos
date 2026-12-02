@@ -2,7 +2,6 @@ import base64
 import hashlib
 import hmac
 import secrets
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -10,7 +9,7 @@ from functools import wraps
 import jwt
 from flask import current_app, g, jsonify, request
 
-from .db import agora, q, x
+from .db import agora, get_db, q, x
 
 # ---------------------------------------------------------------- senhas
 _N, _R, _P = 2 ** 14, 8, 1
@@ -112,24 +111,23 @@ def confere_otp(user_id: int, finalidade: str, codigo: str):
     return True, None
 
 
-# ---------------------------------------------------------------- rate limit simples (em memória)
-_rl_lock = threading.Lock()
-_rl = {}
-
-
+# ---------------------------------------------------------------- limite de tentativas (no banco)
+# Guardado no SQLite: vale para todos os processos do servidor (antes era por processo, em memória).
 def rate_limit(chave: str, limite: int, janela_seg: int) -> bool:
     """True = permitido."""
     agora_ts = time.time()
-    with _rl_lock:
-        hist = [t for t in _rl.get(chave, []) if agora_ts - t < janela_seg]
-        if len(hist) >= limite:
-            _rl[chave] = hist
-            return False
-        hist.append(agora_ts)
-        _rl[chave] = hist
-        if len(_rl) > 20000:
-            _rl.clear()
-        return True
+    db = get_db()
+    n = db.execute("SELECT COUNT(*) FROM rate_limits WHERE chave = ? AND ts > ?", (chave, agora_ts - janela_seg)).fetchone()[0]
+    if n >= limite:
+        return False
+    db.execute("INSERT INTO rate_limits (chave, ts) VALUES (?, ?)", (chave, agora_ts))
+    db.commit()
+    return True
+
+
+def limpar_rate_limits(conn=None):
+    (conn or get_db()).execute("DELETE FROM rate_limits WHERE ts < ?", (time.time() - 86400,))
+    (conn or get_db()).commit()
 
 
 def limitar(nome: str, limite: int, janela_seg: int):
@@ -216,6 +214,7 @@ def usuario_publico(u):
     out["ver_banco"] = bool(out["ver_banco"])
     out["pode_publicar"] = bool(out["pode_publicar"])
     out["trocar_senha"] = bool(out["trocar_senha"])
+    out["receber_resumo"] = bool(u.get("receber_resumo", 1))
     if u["role"] in ("lojista", "interno"):
         out["indicados_novos"] = q("SELECT COUNT(*) n FROM indicacoes WHERE para_user_id = ? AND visto_em IS NULL",
                                    (u["id"],), one=True)["n"]

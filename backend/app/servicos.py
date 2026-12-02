@@ -64,6 +64,10 @@ def formata_vaga(v, publico=False):
     v["escolaridade_label"] = ESC_LABEL.get(v.get("escolaridade_min") or "", "")
     v["confidencial"] = bool(v.get("confidencial"))
     v["pcd"] = bool(v.get("pcd"))
+    from .db import hoje_local
+    encerra = (v.get("encerra_em") or "")[:10]
+    v["inscricoes_abertas"] = v.get("status") == "aberta" and (not encerra or encerra >= hoje_local())
+    v.pop("prazo_avisado_em", None)
     if v["confidencial"] and publico:
         v["loja_nome"] = "Loja do Shopping Carpina (confidencial)"
         v.pop("loja_id", None)

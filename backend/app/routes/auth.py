@@ -199,6 +199,15 @@ def sair_todos():
     return fecha_sessao(jsonify({"ok": True}))
 
 
+@bp.put("/preferencias")
+@requer("admin", "lojista", "interno")
+def preferencias():
+    d = request.get_json(silent=True) or {}
+    if "receber_resumo" in d:
+        x("UPDATE users SET receber_resumo = ? WHERE id = ?", (1 if d["receber_resumo"] else 0, g.user["id"]))
+    return jsonify(usuario_publico(q("SELECT * FROM users WHERE id = ?", (g.user["id"],), one=True)))
+
+
 @bp.post("/trocar-senha")
 @requer()
 def trocar_senha():

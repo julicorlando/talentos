@@ -3,9 +3,9 @@ import { ICONES, Icone, Painel } from '../../components/Layout'
 import { Alerta, Campo, Carregando, Chips, Confirmar, Modal, Progresso, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
 import { api, dataHoraBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { Link, casar, useRota } from '../../lib/router'
+import { Link, casar, navegar, useRota } from '../../lib/router'
 import { TrocarSenha } from '../candidato/Candidato'
-import { BancoTalentos, CandidatoGaveta, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
+import { BancoTalentos, CandidatoGaveta, ImportarPDFs, ResumoPreferencia, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
 
 export default function AreaAdmin() {
   const { usuario } = useAuth()
@@ -14,12 +14,16 @@ export default function AreaAdmin() {
     { to: '/admin', label: 'Visão geral', icone: <Icone d={ICONES.painel} /> },
     { to: '/admin/vagas', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
     { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
+    { to: '/admin/relatorios', label: 'Relatórios', icone: <Icone d={ICONES.grafico} /> },
+    { to: '/admin/duplicados', label: 'Duplicados', icone: <Icone d={ICONES.duplicado} /> },
     { to: '/admin/importar', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
     { to: '/admin/buscar-email', label: 'Buscar em e-mail', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/lojas', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
     { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
     { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
     { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
+    { to: '/admin/lgpd', label: 'Privacidade (LGPD)', icone: <Icone d={ICONES.cadeado} /> },
+    { to: '/admin/backups', label: 'Backups', icone: <Icone d={ICONES.backup} /> },
     { to: '/admin/email', label: 'E-mails e avisos', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/conta', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
   ]
@@ -29,13 +33,17 @@ export default function AreaAdmin() {
   else if (path === '/admin/vagas') pagina = <VagasGestao base="/admin" />
   else if (path === '/admin/banco') pagina = <BancoTalentos query={query} key={query.toString()} />
   else if (path === '/admin/importar') pagina = <ImportarPDFs />
+  else if (path === '/admin/relatorios') pagina = <Relatorios />
+  else if (path === '/admin/duplicados') pagina = <Duplicados />
+  else if (path === '/admin/lgpd') pagina = <Lgpd />
+  else if (path === '/admin/backups') pagina = <Backups />
   else if (path === '/admin/buscar-email') pagina = <BuscarEmail />
   else if (path === '/admin/lojas') pagina = <Lojas />
   else if (path === '/admin/usuarios') pagina = <Usuarios />
   else if (path === '/admin/areas') pagina = <Areas />
   else if (path === '/admin/auditoria') pagina = <Auditoria />
   else if (path === '/admin/email') pagina = <TesteEmail />
-  else if (path === '/admin/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><TrocarSenha /></>
+  else if (path === '/admin/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><ResumoPreferencia /><TrocarSenha /></>
   return <Painel itens={itens} perfilTipo="Administrador" perfilNome={usuario.nome}>{pagina}</Painel>
 }
 
@@ -456,6 +464,171 @@ function BuscarEmail() {
             </tr>))}</tbody></table></div>}
       </div>}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} />}
+    </>
+  )
+}
+
+
+// ------------------------------------------------------------------ relatórios
+const ORIGEM_NOME = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', telegram: 'Telegram',
+  link: 'Link copiado', google: 'Google', email: 'E-mail', aviso: 'Aviso por e-mail', site: 'Site', direto: 'Acesso direto', outro: 'Outros sites',
+  importacao: 'Importação pelo RH', cadastro: 'Cadastro no site', importado: 'Importados (PDF/e-mail)' }
+
+function Barras({ itens, rotulo = (i) => i.origem, valor = (i) => i.total }) {
+  const max = Math.max(1, ...itens.map(valor))
+  if (!itens.length) return <p className="small muted">Sem dados no período.</p>
+  return itens.map((i) => <div key={rotulo(i)} className="barra-rel"><span>{ORIGEM_NOME[rotulo(i)] || rotulo(i)}</span>
+    <span className="fundo"><i style={{ width: `${(valor(i) / max) * 100}%` }} /></span><b>{valor(i)}</b></div>)
+}
+
+function Relatorios() {
+  const [dias, setDias] = useState(90)
+  const { dados: r, carregando } = useDados(() => api.get(`/admin/relatorios?dias=${dias}`), [dias])
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—')
+  return (
+    <>
+      <div className="cabecalho"><h1>Relatórios</h1><span className="spacer" />
+        <select className="input" style={{ width: 'auto' }} value={dias} onChange={(e) => setDias(Number(e.target.value))} aria-label="Período">
+          {[[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias'], [180, 'Últimos 6 meses'], [365, 'Último ano'], [3650, 'Todo o período']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <a className="btn sec" href={`/api/admin/relatorios.csv?dias=${dias}`}>Exportar CSV</a></div>
+      {carregando || !r ? <Carregando /> : <>
+        <div className="kpis">
+          <div className="kpi"><small>Candidaturas</small><b>{r.funil.total}</b><span className="small muted">no período</span></div>
+          <div className="kpi"><small>Chegaram à entrevista</small><b>{r.funil.entrevista}</b><span className="small muted">{pct(r.funil.entrevista, r.funil.total)} dos inscritos</span></div>
+          <div className="kpi"><small>Contratados</small><b>{r.funil.aprovada}</b><span className="small muted">{pct(r.funil.aprovada, r.funil.total)} dos inscritos</span></div>
+          <div className="kpi"><small>Tempo até contratar</small><b>{r.tempo_contratacao_dias != null ? `${String(r.tempo_contratacao_dias).replace('.', ',')} dias` : '—'}</b><span className="small muted">média da inscrição à contratação</span></div>
+          <div className="kpi"><small>Primeira resposta</small><b>{r.primeira_resposta_dias != null ? `${String(r.primeira_resposta_dias).replace('.', ',')} dias` : '—'}</b><span className="small muted">até o candidato mudar de etapa</span></div>
+        </div>
+        <div className="grid-2" style={{ marginTop: 18 }}>
+          <div className="cartao"><div className="cartao-titulo"><span className="marca" /><h2>Funil do processo seletivo</h2></div>
+            <Barras itens={[['Inscritos', r.funil.total], ['Análise do currículo', r.funil.em_analise], ['Entrevista', r.funil.entrevista], ['Proposta', r.funil.proposta], ['Contratados', r.funil.aprovada]].map(([o, t]) => ({ origem: o, total: t }))} />
+            <p className="small muted" style={{ marginBottom: 0 }}>{r.funil.reprovada} não selecionado(s) · {r.funil.desistiu} desistência(s) · Entrevistas: {r.entrevistas.agendadas || 0} agendada(s), {r.entrevistas.confirmadas || 0} confirmada(s), {r.entrevistas.realizadas || 0} realizada(s)</p></div>
+          <div className="cartao"><div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>De onde vêm as candidaturas</h2></div>
+            <Barras itens={r.origem_candidaturas} /></div>
+          <div className="cartao"><div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-verde)' }} /><h2>Visitas às vagas por origem</h2></div>
+            <Barras itens={r.origem_visitas} /></div>
+          <div className="cartao"><div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Novos perfis no banco</h2></div>
+            <Barras itens={r.origem_perfis} /></div>
+        </div>
+        <div className="cartao tabela-wrap" style={{ marginTop: 18 }}>
+          <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-navy)' }} /><h2>Por loja / setor</h2></div>
+          <table className="tabela"><thead><tr><th>Loja / setor</th><th>Vagas</th><th>Candidaturas</th><th>Entrevistas</th><th>Contratados</th></tr></thead>
+            <tbody>{r.por_loja.map((l) => <tr key={l.loja}><td>{l.loja}</td><td>{l.vagas}</td><td>{l.candidaturas}</td><td>{l.entrevistas}</td><td>{l.contratados}</td></tr>)}</tbody></table>
+        </div>
+        <div className="cartao tabela-wrap" style={{ marginTop: 18 }}>
+          <div className="cartao-titulo"><span className="marca" /><h2>Funil por vaga</h2></div>
+          {r.vagas.length === 0 ? <Vazio>Nenhuma candidatura no período.</Vazio> :
+            <table className="tabela"><thead><tr><th>Vaga</th><th>Viram</th><th>Inscritos</th><th>Análise</th><th>Entrevista</th><th>Proposta</th><th>Contratados</th><th>Conversão</th></tr></thead>
+              <tbody>{r.vagas.map((v) => <tr key={v.vaga_id} className="clicavel" onClick={() => navegar(`/admin/vagas/${v.vaga_id}`)}>
+                <td><b>{v.titulo}</b><div className="small muted">{v.loja}</div></td><td>{v.visualizacoes}</td><td>{v.total}</td><td>{v.em_analise}</td>
+                <td>{v.entrevista}</td><td>{v.proposta}</td><td>{v.aprovada}</td><td>{pct(v.aprovada, v.total)}</td></tr>)}</tbody></table>}
+        </div>
+      </>}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ duplicados
+function Duplicados() {
+  const toast = useToast()
+  const { dados, carregando, recarregar } = useDados(() => api.get('/admin/duplicados'))
+  const [confirmar, setConfirmar] = useState(null)
+  const [aberto, setAberto] = useState(null)
+  if (carregando && !dados) return <Carregando />
+  return (
+    <>
+      <div className="cabecalho"><h1>Perfis duplicados</h1></div>
+      <p className="muted" style={{ maxWidth: 780 }}>O sistema compara <b>nome completo</b> e <b>telefone</b> e agrupa os perfis que parecem ser da mesma pessoa (por exemplo, importada de um PDF e depois cadastrada no site). Ao <b>juntar</b>, o perfil principal recebe as candidaturas, anotações, marcadores, áreas e os dados que faltavam; o outro é apagado.</p>
+      {dados.length === 0 ? <Vazio>Nenhum perfil duplicado encontrado. 🎉</Vazio> : dados.map((g) => {
+        const [principal, ...outros] = g.perfis
+        return (
+          <div key={g.perfis.map((p) => p.id).join('-')} className="cartao">
+            <div className="row"><span className="tag amarelo">{g.motivos.join(' + ')}</span><span className="spacer" />
+              <button className="btn ghost sm" onClick={async () => { await api.post('/admin/duplicados/ignorar', { ids: g.perfis.map((p) => p.id) }); toast('Marcados como pessoas diferentes.'); recarregar() }}>São pessoas diferentes</button></div>
+            <div className="tabela-wrap"><table className="tabela" style={{ marginTop: 8 }}>
+              <thead><tr><th>Perfil</th><th>Contato</th><th>Origem</th><th>Candidaturas</th><th>Atualizado</th><th /></tr></thead>
+              <tbody>{g.perfis.map((p, i) => <tr key={p.id}>
+                <td><button className="link-btn" onClick={() => setAberto(p.id)}><b>{p.nome}</b></button>{i === 0 && <div><span className="tag teal">principal sugerido</span></div>}</td>
+                <td className="small">{p.email || 'sem e-mail'}<br />{p.telefone}</td>
+                <td className="small">{p.tem_login ? 'Conta no site' : 'Importado (sem senha)'}{p.tem_cv ? ' · PDF' : ''}<br />{p.cidade}</td>
+                <td>{p.candidaturas}</td><td className="small">{dataHoraBR(p.updated_at)}</td>
+                <td>{i > 0 && <button className="btn sm" onClick={() => setConfirmar({ principal, outro: p })}>Juntar no principal</button>}
+                  {i > 0 && !principal.tem_login && !p.tem_login && <button className="btn ghost sm" onClick={() => setConfirmar({ principal: p, outro: principal })}>Usar este como principal</button>}</td>
+              </tr>)}</tbody></table></div>
+            {outros.some((o) => o.tem_login) && principal.tem_login && <Alerta tipo="aviso">Dois perfis têm conta com senha: peça à pessoa para excluir a conta que não usa.</Alerta>}
+          </div>)
+      })}
+      {confirmar && <Confirmar titulo="Juntar perfis" botao="Juntar" onFechar={() => setConfirmar(null)}
+        texto={<>Juntar <b>{confirmar.outro.nome}</b> ({confirmar.outro.email || 'sem e-mail'}) em <b>{confirmar.principal.nome}</b> ({confirmar.principal.email || 'sem e-mail'})? O segundo perfil será apagado depois de transferir os dados.</>}
+        onConfirmar={async () => { try { await api.post('/admin/duplicados/mesclar', { principal: confirmar.principal.id, outro: confirmar.outro.id }); toast('Perfis juntados.') } catch (e) { toast(e.message, 'erro') } setConfirmar(null); recarregar() }} />}
+      {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} onAlterado={recarregar} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ LGPD
+function Lgpd() {
+  const toast = useToast()
+  const { dados: d, carregando, setDados } = useDados(() => api.get('/admin/lgpd'))
+  const [ocupado, setOcupado] = useState(false)
+  if (carregando || !d) return <Carregando />
+  const a = d.ajustes
+  const salvar = async (novo) => { setDados(await api.put('/admin/lgpd', novo)); toast('Configuração salva.') }
+  return (
+    <>
+      <div className="cabecalho"><h1>Privacidade (LGPD)</h1></div>
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" /><h2>Aviso aos currículos importados</h2></div>
+        <p className="muted" style={{ marginTop: 0 }}>Quem entrou no banco pela importação (PDF, ZIP ou busca no e-mail) recebe um e-mail informando que o currículo está no Banco de Talentos, com três opções: <b>criar senha e atualizar o perfil</b>, <b>continuar no banco</b> ou <b>excluir os dados</b>.</p>
+        <div className="kpis">
+          <div className="kpi"><small>Aguardando aviso</small><b>{d.importados_pendentes}</b><span className="small muted">importados com e-mail</span></div>
+          <div className="kpi"><small>Avisados</small><b>{d.importados_avisados}</b></div>
+          <div className="kpi"><small>Confirmaram</small><b>{d.importados_confirmaram}</b><span className="small muted">querem continuar</span></div>
+          <div className="kpi"><small>Sem e-mail no PDF</small><b>{d.importados_sem_email}</b><span className="small muted">não dá para avisar</span></div>
+        </div>
+        <label className="check" style={{ margin: '14px 0' }}><input type="checkbox" checked={a.aviso_auto} onChange={(e) => salvar({ aviso_auto: e.target.checked })} />
+          <span><b>Avisar automaticamente</b> todo dia às 10h quem for importado daqui para frente.</span></label>
+        {d.importados_pendentes_antigos > 0 && <Alerta tipo="info"><b>{d.importados_pendentes_antigos}</b> currículo(s) importado(s) antes deste recurso ainda não foram avisados. Eles só recebem o e-mail quando você clicar no botão abaixo.</Alerta>}
+        <button className="btn" disabled={ocupado || !d.importados_pendentes} onClick={async () => { setOcupado(true); try { const r = await api.post('/admin/lgpd/avisar-importados'); setDados(r); toast(`${r.enviados} e-mail(s) enviado(s).`) } finally { setOcupado(false) } }}>
+          Enviar agora para {d.importados_pendentes} pendente(s)</button>
+      </div>
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Tempo de guarda dos dados</h2></div>
+        <p className="muted" style={{ marginTop: 0 }}>Perfis <b>sem nenhuma atividade</b> (login, atualização, candidatura ou confirmação) pelo prazo abaixo são <b>excluídos automaticamente</b>, com o currículo. Quem tem e-mail recebe um aviso <b>30 dias antes</b> com o botão “Quero continuar no banco”. Candidatos em processo seletivo ativo nunca são excluídos.</p>
+        <Campo label="Excluir perfis inativos após"><div className="chips">
+          {[[12, '12 meses'], [18, '18 meses'], [24, '2 anos'], [36, '3 anos'], [60, '5 anos'], [0, 'Nunca']].map(([m, l]) => <button key={m} type="button" className={'chip ' + (a.retencao_meses === m ? 'on' : '')} onClick={() => salvar({ retencao_meses: m })}>{l}</button>)}</div></Campo>
+        {a.retencao_meses > 0 ? <p className="small">Hoje: <b>{d.retencao_avisar}</b> perfil(is) a avisar e <b>{d.retencao_excluir}</b> a excluir. A rotina roda todo dia às 4h.</p>
+          : <Alerta tipo="aviso">Sem prazo de guarda, os dados ficam indefinidamente — a LGPD pede que sejam mantidos só enquanto forem necessários.</Alerta>}
+        {d.proximos.length > 0 && <table className="tabela"><thead><tr><th>Próximos</th><th>Prazo</th></tr></thead>
+          <tbody>{d.proximos.map((p) => <tr key={p.id}><td>{p.nome}</td><td className="small">{dataHoraBR(p.vence)}</td></tr>)}</tbody></table>}
+        {(d.retencao_avisar > 0 || d.retencao_excluir > 0) && <button className="btn sec" style={{ marginTop: 12 }} disabled={ocupado}
+          onClick={async () => { setOcupado(true); try { const r = await api.post('/admin/lgpd/retencao'); setDados(r); toast(`${r.avisados} aviso(s) enviado(s), ${r.excluidos} perfil(is) excluído(s).`) } finally { setOcupado(false) } }}>Aplicar agora</button>}
+      </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ backups
+function Backups() {
+  const toast = useToast()
+  const { dados, carregando, recarregar } = useDados(() => api.get('/admin/backups'))
+  const [ocupado, setOcupado] = useState(false)
+  if (carregando && !dados) return <Carregando />
+  return (
+    <>
+      <div className="cabecalho"><h1>Backups</h1><span className="spacer" />
+        <button className="btn" disabled={ocupado} onClick={async () => { setOcupado(true); try { const r = await api.post('/admin/backups'); toast(`Backup criado: ${r.curriculos} currículo(s) + banco de dados.`); recarregar() } catch (e) { toast(e.message, 'erro') } finally { setOcupado(false) } }}>
+          {ocupado ? 'Criando…' : 'Fazer backup agora'}</button></div>
+      <Alerta tipo="info">Todo dia às {dados.hora}h o sistema faz um backup completo (<b>banco de dados + todos os currículos</b>) e guarda os <b>{dados.manter} mais recentes</b>. Cada arquivo .zip traz um LEIA-ME com o passo a passo para restaurar.</Alerta>
+      {!dados.pasta_externa && <div style={{ marginTop: 12 }}><Alerta tipo="aviso">Os backups estão no <b>mesmo disco</b> do sistema. Para se proteger de falha do servidor, <b>baixe um backup de vez em quando</b> (por exemplo, toda semana) ou monte a variável <code>BACKUP_DIR</code> em outro disco no Coolify.</Alerta></div>}
+      {!dados.rotinas && <div style={{ marginTop: 12 }}><Alerta>As rotinas automáticas estão desligadas (ROTINAS=0): só os backups manuais serão feitos.</Alerta></div>}
+      <div className="cartao tabela-wrap" style={{ marginTop: 18 }}>
+        {dados.itens.length === 0 ? <Vazio>Nenhum backup ainda. Clique em “Fazer backup agora”.</Vazio> :
+          <table className="tabela"><thead><tr><th>Backup</th><th>Data</th><th>Tamanho</th><th /></tr></thead>
+            <tbody>{dados.itens.map((b) => <tr key={b.nome}><td className="small">{b.nome}</td><td>{dataHoraBR(b.quando)}</td><td>{mb(b.bytes)}</td>
+              <td><a className="btn sec sm" href={`/api/admin/backups/${b.nome}`}>Baixar</a></td></tr>)}</tbody></table>}
+      </div>
     </>
   )
 }

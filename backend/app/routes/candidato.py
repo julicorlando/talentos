@@ -4,6 +4,9 @@ import secrets
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
+from .. import entrevistas as ent_mod
+from ..routes.publico import ORIGENS
+from ..rotinas import inscricoes_abertas_sql
 from ..converter import ErroConversao, nome_pdf, para_pdf
 from ..db import agora, q, x
 from ..security import auditar, confere_senha, erro, fecha_sessao, requer
@@ -144,7 +147,38 @@ def minhas_candidaturas():
         r["historico"] = {h["status"]: h["created_at"] for h in
                           q("SELECT status, MIN(created_at) AS created_at FROM candidatura_historico WHERE candidatura_id = ? GROUP BY status", (r["id"],))}
         r["historico"].setdefault("recebida", r["created_at"])
+        r["entrevistas"] = [ent_mod.formata(e) for e in q(
+            "SELECT id, inicio, duracao_min, modalidade, local, observacao, status, resposta FROM entrevistas "
+            "WHERE candidatura_id = ? AND status != 'realizada' ORDER BY inicio DESC LIMIT 3", (r["id"],))]
     return jsonify(rows)
+
+
+@bp.post("/entrevistas/<int:eid>/responder")
+@requer("candidato")
+def responder_entrevista(eid):
+    from .. import mailer
+    e = q("""SELECT e.*, c.candidato_id, c.vaga_id FROM entrevistas e JOIN candidaturas c ON c.id = e.candidatura_id
+             WHERE e.id = ?""", (eid,), one=True)
+    if not e or e["candidato_id"] != g.user["id"]:
+        return erro("Entrevista não encontrada.", 404)
+    if e["status"] in ("cancelada", "realizada"):
+        return erro("Esta entrevista não está mais ativa.")
+    d = request.get_json(silent=True) or {}
+    status = {"confirmar": "confirmada", "remarcar": "remarcar"}.get(d.get("resposta"))
+    if not status:
+        return erro("Resposta inválida.")
+    mensagem = str(d.get("mensagem") or "").strip()[:500]
+    if status == "remarcar" and not mensagem:
+        return erro("Conte quais dias e horários são melhores para você.")
+    x("UPDATE entrevistas SET status = ?, resposta = ?, updated_at = ? WHERE id = ?", (status, mensagem, agora(), eid))
+    e = q("SELECT * FROM entrevistas WHERE id = ?", (eid,), one=True)
+    ctx = ent_mod.contexto(e["candidatura_id"])
+    dest = q("SELECT nome, email, role FROM users WHERE id = ? AND ativo = 1", (e["criado_por"],), one=True) if e["criado_por"] else None
+    if dest:
+        base = {"admin": "/admin", "lojista": "/painel", "interno": "/interno"}.get(dest["role"], "/admin")
+        link = f"{current_app.config['PUBLIC_URL']}{base}/vagas/{ctx['vaga_id']}"
+        mailer.enviar_lote([mailer.montar_resposta_entrevista(dest["email"], dest["nome"], g.user["nome"], ctx["titulo"], e, link)])
+    return jsonify(ent_mod.formata(e))
 
 
 @bp.post("/vagas/<int:vid>/candidatar")
@@ -154,6 +188,8 @@ def candidatar(vid):
     vaga = q("SELECT * FROM vagas WHERE id = ?", (vid,), one=True)
     if not vaga or vaga["status"] != "aberta":
         return erro("Esta vaga não está aberta para candidaturas.", 400)
+    if not formata_vaga(vaga)["inscricoes_abertas"]:
+        return erro("As inscrições para esta vaga foram encerradas.", 400)
     cand = q("SELECT * FROM candidatos WHERE user_id = ?", (uid,), one=True)
     if not cand.get("telefone") or not cand.get("escolaridade") or not cand.get("cidade"):
         return erro("Complete seu perfil (telefone, cidade e escolaridade) antes de se candidatar.", 400,
@@ -164,8 +200,10 @@ def candidatar(vid):
         return jsonify({"ok": True, "mensagem": "Você já se candidatou a esta vaga."})
     score, _ = calcula(cand, areas_do_candidato(uid), vaga)
     now = agora()
-    x("INSERT INTO candidaturas (vaga_id, candidato_id, score, created_at, updated_at) VALUES (?,?,?,?,?)",
-      (vid, uid, score, now, now))
+    origem = str((request.get_json(silent=True) or {}).get("origem") or "")[:20]
+    origem = origem if origem in ORIGENS else "site"
+    x("INSERT INTO candidaturas (vaga_id, candidato_id, score, origem, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+      (vid, uid, score, origem, now, now))
     return jsonify({"ok": True, "mensagem": "Candidatura enviada! Acompanhe o andamento em Minhas candidaturas."})
 
 
@@ -220,7 +258,7 @@ def sugeridas():
     areas = areas_do_candidato(uid)
     ja = {r["vaga_id"] for r in q("SELECT vaga_id FROM candidaturas WHERE candidato_id = ?", (uid,))}
     out = []
-    for v in q(SQL_VAGA + " WHERE v.status = 'aberta'"):
+    for v in q(SQL_VAGA + " WHERE " + inscricoes_abertas_sql("v")):
         if v["id"] in ja:
             continue
         score, _ = calcula(cand, areas, v)

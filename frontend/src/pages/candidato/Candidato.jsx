@@ -175,6 +175,7 @@ function Candidaturas() {
             <Status valor={c.status} label={c.status_label} />
           </div>
           <BarraEtapas c={c} />
+          {c.entrevistas?.filter((e) => e.status !== 'cancelada').slice(0, 1).map((e) => <EntrevistaCandidato key={e.id} e={e} onMudou={recarregar} />)}
           {c.status === 'reprovada' && <div className="alerta info" style={{ marginTop: 4 }}>
             Obrigado por participar! Desta vez o processo seguiu com outros perfis. <b>Seu currículo continua no banco de talentos</b> e será considerado nas próximas oportunidades.</div>}
           {c.status === 'aprovada' && <div className="alerta ok" style={{ marginTop: 4 }}>Parabéns! Você foi selecionado(a). A equipe entrará em contato com as orientações.</div>}
@@ -184,6 +185,41 @@ function Candidaturas() {
               <button className="btn ghost sm" onClick={async () => { await api.post(`/candidato/candidaturas/${c.id}/desistir`); toast('Candidatura retirada.'); recarregar() }}>Desistir da vaga</button></div>)}
         </div>))}
     </>
+  )
+}
+
+const MODALIDADE = { presencial: 'Presencial', video: 'Por vídeo', telefone: 'Por telefone' }
+const quando = (inicio) => {
+  const [d, h] = inicio.split('T'); const [a, m, dia] = d.split('-')
+  const dt = new Date(Number(a), Number(m) - 1, Number(dia))
+  return `${dt.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}, às ${h.slice(0, 5)}`
+}
+
+function EntrevistaCandidato({ e, onMudou }) {
+  const toast = useToast()
+  const [remarcar, setRemarcar] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [erro, setErro] = useState('')
+  const responder = async (resposta) => {
+    setErro('')
+    try { await api.post(`/candidato/entrevistas/${e.id}/responder`, { resposta, mensagem: msg }); toast(resposta === 'confirmar' ? 'Presença confirmada!' : 'Pedido enviado à equipe.'); onMudou() }
+    catch (ex) { setErro(ex.message) }
+  }
+  return (
+    <div className="alerta info" style={{ marginTop: 4 }}>
+      <b>📅 Entrevista: {quando(e.inicio)}</b> · {MODALIDADE[e.modalidade]}{e.local ? ` · ${e.local}` : ''}
+      {e.observacao && <div className="small" style={{ marginTop: 4 }}>{e.observacao}</div>}
+      <div className="row" style={{ marginTop: 8 }}>
+        {e.status === 'confirmada' && <span className="tag verde">Presença confirmada</span>}
+        {e.status === 'remarcar' && <span className="tag laranja">Você pediu outro horário — aguarde o contato</span>}
+        {e.status === 'agendada' && <button className="btn sm" onClick={() => responder('confirmar')}>Confirmar presença</button>}
+        {e.status !== 'remarcar' && !remarcar && <button className="btn ghost sm" onClick={() => setRemarcar(true)}>Preciso de outro horário</button>}
+      </div>
+      {remarcar && <div style={{ marginTop: 8 }}>
+        <textarea className="input" style={{ minHeight: 60 }} maxLength={500} placeholder="Quais dias e horários são melhores para você?" value={msg} onChange={(ev) => setMsg(ev.target.value)} />
+        <div className="row" style={{ marginTop: 6 }}><button className="btn sm" onClick={() => responder('remarcar')}>Enviar pedido</button><button className="btn ghost sm" onClick={() => setRemarcar(false)}>Cancelar</button></div></div>}
+      {erro && <div className="small" style={{ color: 'var(--erro)', marginTop: 6 }}>{erro}</div>}
+    </div>
   )
 }
 

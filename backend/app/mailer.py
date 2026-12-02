@@ -55,7 +55,7 @@ def _anexa_html(msg, html):
                                           filename="logo.png", disposition="inline")
 
 
-def _enviar_sync(cfg, para, assunto, html, texto):
+def _enviar_sync(cfg, para, assunto, html, texto, anexos=None):
     if not cfg["SMTP_HOST"] or cfg["MAIL_LOG_ONLY"]:
         log.warning("[MAIL-LOG] Para: %s | Assunto: %s | %s", para, assunto, texto)
         return
@@ -66,6 +66,10 @@ def _enviar_sync(cfg, para, assunto, html, texto):
     msg["Message-ID"] = make_msgid(domain="shoppingcarpina.com.br")
     msg.set_content(texto)
     _anexa_html(msg, html)
+    for nome, mime, dados in anexos or []:
+        principal, sub = mime.split("/", 1)
+        params = {"method": "REQUEST"} if sub == "calendar" else {}
+        msg.add_attachment(dados, maintype=principal, subtype=sub, filename=nome, params=params)
     try:
         if cfg["SMTP_SECURITY"] == "ssl":
             with smtplib.SMTP_SSL(cfg["SMTP_HOST"], cfg["SMTP_PORT"], context=ssl.create_default_context(), timeout=20) as s:
@@ -174,10 +178,15 @@ def montar_progresso(para, nome, vaga, loja, status, alcancada, no_banco):
 
 
 def enviar_lote(mensagens):
-    """Envia uma lista de (para, assunto, html, texto) em segundo plano."""
+    """Envia uma lista de (para, assunto, html, texto[, anexos]) em segundo plano."""
+    mensagens = [m for m in mensagens if m and m[0] and not m[0].endswith(".invalid")]
+    if not mensagens:
+        return
     cfg = dict(current_app.config)
     if cfg.get("TESTING"):
-        current_app.extensions.setdefault("outbox", []).extend({"para": m[0], "assunto": m[1], "texto": m[3]} for m in mensagens)
+        current_app.extensions.setdefault("outbox", []).extend(
+            {"para": m[0], "assunto": m[1], "texto": m[3], "anexos": [a[0] for a in (m[4] if len(m) > 4 else [])]}
+            for m in mensagens)
         return
 
     def _lote():
@@ -306,3 +315,118 @@ vale revisar seu perfil antes de se candidatar.</p>
              f"Não quero mais receber avisos: {url}/aviso?acao=sair&t={token}")
     html = _layout("Nova vaga para você", corpo, url)
     return (para, f"Nova vaga: {vaga['titulo']} — atualize seu currículo", html, texto)
+
+
+# ---------------------------------------------------------------- modelos novos (LGPD, entrevistas, prazos, resumo)
+def botao(url, texto, fundo=TEAL, cor="#fff"):
+    return (f'<a href="{url}" style="display:inline-block;background:{fundo};color:{cor};padding:11px 18px;border-radius:4px;'
+            f'text-decoration:none;font-weight:bold;margin:4px 6px 4px 0">{texto}</a>')
+
+
+def montar(para, assunto, titulo, corpo_html, texto, anexos=None):
+    url = current_app.config["PUBLIC_URL"]
+    return (para, assunto, _layout(titulo, corpo_html, url), texto, anexos or [])
+
+
+def montar_lgpd_importado(para, nome, token):
+    """Aviso ao titular cujo currículo foi incluído pelo RH (importação de PDF/e-mail)."""
+    url = current_app.config["PUBLIC_URL"]
+    primeiro = (nome or "").split(" ")[0]
+    from urllib.parse import quote
+    corpo = f"""<p>Olá, {primeiro}!</p>
+<p>O currículo que você enviou ao <b>Shopping Carpina</b> foi incluído no nosso <b>Banco de Talentos</b>. Assim, as lojas e
+setores do shopping podem considerar o seu perfil quando abrirem vagas compatíveis.</p>
+<p>Você decide o que fazer com os seus dados:</p>
+<p>{botao(f"{url}/cadastro?email={quote(para)}", "Criar senha e atualizar meu perfil")}
+{botao(f"{url}/dados?acao=manter&t={token}", "Quero continuar no banco", "#EABC00", NAVY)}</p>
+<p style="font-size:13px"><a href="{url}/dados?acao=excluir&t={token}" style="color:#5b6478">Não quero participar: excluir meus dados</a></p>
+<p style="font-size:12px;color:#8a93a6;margin-top:20px">Tratamos seus dados conforme a Lei Geral de Proteção de Dados (LGPD),
+apenas para recrutamento. Saiba mais em <a href="{url}/privacidade" style="color:#8a93a6">{url}/privacidade</a>.</p>"""
+    texto = (f"Seu currículo foi incluído no Banco de Talentos do Shopping Carpina.\n"
+             f"Criar senha e atualizar o perfil: {url}/cadastro?email={quote(para)}\n"
+             f"Continuar no banco: {url}/dados?acao=manter&t={token}\nExcluir meus dados: {url}/dados?acao=excluir&t={token}")
+    return montar(para, "Seu currículo está no Banco de Talentos do Shopping Carpina", "Seu currículo no Banco de Talentos", corpo, texto)
+
+
+def montar_retencao(para, nome, token, data_exclusao):
+    url = current_app.config["PUBLIC_URL"]
+    primeiro = (nome or "").split(" ")[0]
+    corpo = f"""<p>Olá, {primeiro}!</p>
+<p>Seu perfil no Banco de Talentos do Shopping Carpina está sem atualização há bastante tempo. Para proteger seus dados (LGPD),
+perfis inativos são <b>excluídos automaticamente</b>. O seu será excluído em <b>{data_exclusao}</b>.</p>
+<p>Se ainda quiser ser considerado(a) para vagas no shopping, é só confirmar:</p>
+<p>{botao(f"{url}/dados?acao=manter&t={token}", "Quero continuar no banco")}{botao(f"{url}/candidato", "Atualizar meu currículo", "#EABC00", NAVY)}</p>
+<p style="font-size:13px;color:#5b6478">Se não fizer nada, seus dados e seu currículo serão apagados na data indicada.</p>"""
+    texto = f"Seu perfil será excluído em {data_exclusao} por inatividade. Para continuar: {url}/dados?acao=manter&t={token}"
+    return montar(para, "Seu perfil no Banco de Talentos será excluído por inatividade", "Você ainda quer participar?", corpo, texto)
+
+
+def montar_entrevista(para, nome, vaga, loja, e, ics, tipo="nova"):
+    """Convite/alteração/cancelamento de entrevista, com o arquivo .ics para a agenda."""
+    url = current_app.config["PUBLIC_URL"]
+    primeiro = (nome or "").split(" ")[0]
+    quando = data_hora_extenso(e["inicio"])
+    onde = {"presencial": "Presencial", "video": "Por vídeo", "telefone": "Por telefone"}.get(e["modalidade"], "")
+    if tipo == "cancelada":
+        titulo = "Entrevista cancelada"
+        intro = f"A entrevista para a vaga de <b>{vaga}</b> marcada para <b>{quando}</b> foi <b>cancelada</b>. Se houver um novo horário, você recebe outro e-mail."
+    else:
+        titulo = "Entrevista agendada" if tipo == "nova" else "Entrevista remarcada"
+        intro = (f"{'Você foi convidado(a) para uma' if tipo == 'nova' else 'Sua'} entrevista para a vaga de <b>{vaga}</b> "
+                 f"({loja}){' foi remarcada' if tipo != 'nova' else ''}.")
+    detalhes = "" if tipo == "cancelada" else f"""
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:14px 0;background:#f3f5f7;border-left:4px solid {TEAL};width:100%">
+<tr><td style="padding:12px 16px;font-size:15px"><b>Quando:</b> {quando}<br><b>Duração prevista:</b> {e['duracao_min']} min<br>
+<b>Formato:</b> {onde}{('<br><b>Local / link:</b> ' + e['local']) if e.get('local') else ''}
+{('<br><b>Orientações:</b> ' + e['observacao']) if e.get('observacao') else ''}</td></tr></table>
+<p>Confirme sua presença ou peça outro horário:</p>
+<p>{botao(f"{url}/candidato/candidaturas", "Confirmar ou pedir outro horário")}</p>
+<p style="font-size:13px;color:#5b6478">O convite anexo (.ics) adiciona a entrevista à sua agenda do celular.</p>"""
+    corpo = f"<p>Olá, {primeiro}!</p><p>{intro}</p>{detalhes}"
+    texto = f"{titulo}: {vaga} ({loja})\nQuando: {quando}\nFormato: {onde} {e.get('local') or ''}\nResponder: {url}/candidato/candidaturas"
+    return montar(para, f"{titulo} — {vaga}", titulo, corpo, texto, [("entrevista.ics", "text/calendar", ics)] if ics else [])
+
+
+def montar_resposta_entrevista(para, nome_recrutador, candidato, vaga, e, link):
+    situacao = "confirmou presença" if e["status"] == "confirmada" else "pediu outro horário"
+    recado = f'<p style="background:#f3f5f7;border-left:4px solid {TEAL};padding:10px 14px">{e["resposta"]}</p>' if e.get("resposta") else ""
+    corpo = f"""<p>Olá, {(nome_recrutador or '').split(' ')[0]}!</p>
+<p><b>{candidato}</b> {situacao} na entrevista da vaga <b>{vaga}</b> ({data_hora_extenso(e['inicio'])}).</p>{recado}
+<p>{botao(link, "Abrir a vaga")}</p>"""
+    return montar(para, f"{candidato} {situacao} — {vaga}", "Resposta à entrevista", corpo,
+                  f"{candidato} {situacao} na entrevista ({vaga}). {e.get('resposta') or ''} {link}")
+
+
+def montar_prazo_encerrado(para, nome, vaga, total, link):
+    corpo = f"""<p>Olá, {(nome or '').split(' ')[0]}!</p>
+<p>As inscrições da vaga <b>{vaga}</b> foram encerradas automaticamente (fim do prazo). Ela recebeu <b>{total}</b> candidatura(s).</p>
+<p>O processo seletivo continua normalmente: avance os candidatos pelas etapas e, ao final, <b>encerre a vaga</b> para que os
+não selecionados recebam o agradecimento e continuem no banco de talentos.</p><p>{botao(link, "Ver candidatos")}</p>"""
+    return montar(para, f"Inscrições encerradas — {vaga}", "Inscrições encerradas", corpo,
+                  f"As inscrições da vaga {vaga} foram encerradas. {total} candidatura(s). {link}")
+
+
+def montar_resumo(para, nome, blocos, link, link_sair):
+    """blocos: lista de (titulo, [linhas html])"""
+    partes = []
+    for titulo, linhas in blocos:
+        itens = "".join(f'<li style="margin:4px 0">{li}</li>' for li in linhas[:15])
+        mais = f'<li style="color:#8a93a6">e mais {len(linhas) - 15}…</li>' if len(linhas) > 15 else ""
+        partes.append(f'<h3 style="font-size:15px;margin:18px 0 6px;color:{TEAL}">{titulo}</h3><ul style="padding-left:18px;margin:0">{itens}{mais}</ul>')
+    corpo = (f"<p>Olá, {(nome or '').split(' ')[0]}! Este é o resumo das últimas 24 horas no Banco de Talentos.</p>{''.join(partes)}"
+             f"<p style='margin-top:20px'>{botao(link, 'Abrir o Banco de Talentos')}</p>"
+             f'<p style="font-size:12px;color:#8a93a6">Não quer receber este resumo? <a href="{link_sair}" style="color:#8a93a6">Desativar</a> '
+             f"(também dá para mudar em Minha conta).</p>")
+    import re as _re
+    texto = "\n".join(f"{t}: " + "; ".join(_re.sub("<[^>]+>", "", li) for li in linhas[:15]) for t, linhas in blocos) + f"\n{link}"
+    return montar(para, "Resumo do dia — Banco de Talentos Shopping Carpina", "Resumo do dia", corpo, texto)
+
+
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+DIAS_SEMANA = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
+
+
+def data_hora_extenso(inicio):
+    from datetime import datetime
+    d = datetime.strptime(inicio[:16], "%Y-%m-%dT%H:%M")
+    return f"{DIAS_SEMANA[d.weekday()]}, {d.day} de {MESES[d.month - 1]} de {d.year}, às {d:%H:%M}"

@@ -2,7 +2,7 @@ import { ICONES, Icone, Painel } from '../../components/Layout'
 import { useAuth } from '../../lib/auth'
 import { casar, useRota } from '../../lib/router'
 import { TrocarSenha } from '../candidato/Candidato'
-import { BancoTalentos, Indicados, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
+import { BancoTalentos, Indicados, ResumoPreferencia, ImportarPDFs, VagaCandidatos, VagasGestao } from '../recrutamento/Recrutamento'
 
 // Setores internos do shopping (Comercial, Marketing, Administrativo, Estacionamento…)
 export default function AreaInterno() {
@@ -21,6 +21,6 @@ export default function AreaInterno() {
   else if (path === '/interno/vagas') pagina = <VagasGestao base="/interno" />
   else if (path === '/interno/importar') pagina = <ImportarPDFs />
   else if (path === '/interno/indicados') pagina = <Indicados query={query} key={query.toString()} />
-  else if (path === '/interno/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><TrocarSenha /></>
+  else if (path === '/interno/conta') pagina = <><div className="cabecalho"><h1>Minha conta</h1></div><ResumoPreferencia /><TrocarSenha /></>
   return <Painel itens={itens} perfilTipo={`Setor · ${usuario.loja_nome || ''}`} perfilNome={usuario.nome}>{pagina}</Painel>
 }
