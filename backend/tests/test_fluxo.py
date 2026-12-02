@@ -269,3 +269,42 @@ def test_migracao_banco_antigo(tmp_path):
     assert "'interno'" in con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0]
     assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
     assert "origem" in {r[1] for r in con.execute("PRAGMA table_info(candidatos)")}
+
+
+def test_zip_e_compartilhamento(app, tmp_path):
+    import io, zipfile
+    adm = app.test_client()
+    entrar(app, adm, "admin@shoppingcarpina.com.br", "Admin12345")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("curriculos/jose.pdf", pdf_cv(CV))
+        z.writestr("curriculos/maria.pdf", pdf_cv("MARIA SOUZA LIMA\nPaudalho | maria.souza@ex.com | (81) 98888-1111\n"
+                                                  "Ensino medio completo. Experiencia em vendas e atendimento ao cliente 2020 - 2023.\n"
+                                                  "Instagram, Canva e redes sociais para lojas de roupas e calcados."))
+        z.writestr("curriculos/foto.jpg", b"xx")
+        z.writestr("__MACOSX/._jose.pdf", b"xx")
+        z.writestr("falso.pdf", b"nao e pdf")
+    r = adm.post("/api/recrutamento/importar-zip", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(buf.getvalue()), "lote.zip")})
+    assert r.status_code == 200, r.json
+    assert r.json["resumo"] == {"criado": 2, "atualizado": 0, "ja_cadastrado": 0, "ignorado": 1, "erro": 1}, r.json["resumo"]
+    # perfil importado não consegue logar (sem senha)
+    assert app.test_client().post("/api/auth/login", headers=H, json={"email": "maria.souza@ex.com", "senha": "!"}).status_code == 401
+    # zip inválido
+    r = adm.post("/api/recrutamento/importar-zip", headers=H, content_type="multipart/form-data",
+                 data={"arquivo": (io.BytesIO(b"nada"), "x.zip")})
+    assert r.status_code == 400
+
+    # Open Graph da vaga
+    import os
+    static = tmp_path / "static"; static.mkdir()
+    (static / "index.html").write_text("<html><head><title>X</title></head><body></body></html>")
+    app2 = create_app({"DATA_DIR": app.config["DATA_DIR"], "TESTING": True})
+    os.environ.pop("STATIC_DIR", None)
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Vendedor(a)", "descricao": "Atendimento & vendas"}).json
+    os.environ["STATIC_DIR"] = str(static)
+    app3 = create_app({"DATA_DIR": app.config["DATA_DIR"], "TESTING": True})
+    os.environ.pop("STATIC_DIR")
+    html = app3.test_client().get(f"/vagas/{v['id']}").get_data(as_text=True)
+    assert 'og:title" content="Vaga: Vendedor(a) · Shopping Carpina"' in html and "<title>X</title>" not in html
+    assert "Atendimento &amp; vendas" in html

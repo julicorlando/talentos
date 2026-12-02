@@ -323,3 +323,15 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 /* área de soltar arquivos */
 .soltar { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 38px 20px; border: 2px dashed #b9d9d5; border-radius: 6px; background: #f7fbfb; cursor: pointer; text-align: center; transition: background .15s, border-color .15s; }
 .soltar:hover, .soltar.on { background: #e9f4f3; border-color: var(--petroleo); }
+
+/* compartilhar vaga */
+.compartilhar { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--borda); }
+.compartilhar .rotulo { display: block; margin-bottom: 10px; }
+.botoes-rede { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rede { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--raio); border: 0; cursor: pointer;
+  background: var(--cor); color: #fff; font-family: var(--f-titulo); font-weight: 600; font-size: .88rem; text-decoration: none !important; transition: filter .15s, transform .08s; }
+.rede:hover { filter: brightness(1.08); }
+.rede:active { transform: translateY(1px); }
+.compartilhar.compacto { border: 0; margin: 0; padding: 0; }
+.compartilhar.compacto .botoes-rede { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 520px) { .compartilhar.compacto .botoes-rede { grid-template-columns: 1fr 1fr; } }

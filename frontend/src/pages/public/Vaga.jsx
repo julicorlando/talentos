@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Compartilhar from '../../components/Compartilhar'
 import { Alerta, Carregando, useDados, useToast } from '../../components/ui'
 import { api, dataBR } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -52,6 +53,7 @@ export default function Vaga({ id }) {
             : <Alerta tipo="aviso">Esta vaga está pausada no momento.</Alerta>}
           {msg && <div style={{ marginTop: 14 }}><Alerta tipo={msg.tipo}>{msg.texto}{msg.perfil && <> <Link to="/candidato">Completar perfil →</Link></>}</Alerta></div>}
           {!usuario && <p className="small muted" style={{ marginTop: 14 }}>Ainda não tem conta? <Link to={`/cadastro?proximo=/vagas/${id}`}>Cadastre-se grátis</Link>.</p>}
+          <Compartilhar vaga={v} />
         </aside>
       </div>
     </section>

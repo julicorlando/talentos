@@ -12,7 +12,7 @@ from .. import mailer
 
 from ..analise_cv import analisar, extrair_texto
 from ..db import ESCOLARIDADE_NIVEL, STATUS_CANDIDATURA, agora, q, x
-from ..security import auditar, erro, hash_senha, requer
+from ..security import auditar, erro, requer
 from ..servicos import (SQL_VAGA, STATUS_LABEL, aplica_analise_ao_perfil, areas_do_candidato, caminho_cv,
                         carrega_candidato, formata_candidato, formata_vaga)
 from ..triagem import calcula, norm
@@ -335,31 +335,29 @@ def _nome_do_arquivo(nome):
     return base.title() if len(base) >= 3 else ""
 
 
-@bp.post("/importar")
-@requer("admin", "interno")
-def importar_pdf():
-    """Recebe 1 PDF (os que chegam por e-mail), analisa e cria/atualiza o perfil no banco de talentos."""
-    f = request.files.get("arquivo")
-    if not f or not f.filename:
-        return erro("Selecione um PDF.")
+class ErroImportacao(Exception):
+    pass
+
+
+def _importar_um(dados, nome_arquivo, area_forcada=None, vaga_id=None):
+    """Analisa 1 PDF e cria/atualiza o perfil no banco de talentos. Devolve o resumo do resultado."""
     limite = current_app.config["MAX_CV_MB"] * 1024 * 1024
-    dados = f.read(limite + 1)
     if len(dados) > limite:
-        return erro(f"Arquivo maior que {current_app.config['MAX_CV_MB']} MB.")
+        raise ErroImportacao(f"Arquivo maior que {current_app.config['MAX_CV_MB']} MB.")
     if not dados.startswith(b"%PDF-"):
-        return erro("O arquivo não é um PDF.")
+        raise ErroImportacao("O arquivo não é um PDF.")
     texto = extrair_texto(dados)
     analise = analisar(texto)
     analise_json = json.dumps(analise, ensure_ascii=False)
-    nome = analise.get("nome") or _nome_do_arquivo(f.filename) or "Candidato sem nome"
+    nome = analise.get("nome") or _nome_do_arquivo(nome_arquivo) or "Candidato sem nome"
     email = analise.get("email") or ""
-    original = os.path.basename(f.filename)[:120]
+    original = os.path.basename(nome_arquivo or "curriculo.pdf")[:120]
     now = agora()
 
     existente = q("SELECT u.*, c.origem, c.cv_arquivo FROM users u LEFT JOIN candidatos c ON c.user_id = u.id "
                   "WHERE u.email = ?", (email,), one=True) if email else None
     if existente and existente["role"] != "candidato":
-        return erro(f"O e-mail {email} pertence a um usuário da equipe.")
+        raise ErroImportacao(f"O e-mail {email} pertence a um usuário da equipe.")
 
     status = "criado"
     if existente and existente["origem"] != "importado":
@@ -379,17 +377,16 @@ def importar_pdf():
                  cv_analise = ?, updated_at = ? WHERE user_id = ?""", (arquivo, original, now, texto, analise_json, now, uid))
         else:
             email_conta = email or f"sem-email-{secrets.token_hex(6)}@importado.invalid"
+            # senha "!" = conta sem login; a pessoa assume o perfil ao se cadastrar com o mesmo e-mail
             uid = x("""INSERT INTO users (email, nome, senha_hash, role, email_verificado, created_at)
-                       VALUES (?,?,?, 'candidato', 0, ?)""", (email_conta, nome[:120], hash_senha(secrets.token_urlsafe(24)), now))
+                       VALUES (?,?, '!', 'candidato', 0, ?)""", (email_conta, nome[:120], now))
             x("""INSERT INTO candidatos (user_id, origem, importado_por, cv_arquivo, cv_nome_original, cv_enviado_em,
                  cv_texto, cv_analise, no_banco, updated_at) VALUES (?, 'importado', ?, ?, ?, ?, ?, ?, 1, ?)""",
               (uid, g.user["id"], arquivo, original, now, texto, analise_json, now))
         aplica_analise_ao_perfil(uid, analise, sobrescrever=(status == "atualizado"))
-        area_forcada = request.form.get("area_id", type=int)
         if area_forcada and q("SELECT 1 FROM areas WHERE id = ?", (area_forcada,), one=True):
             x("INSERT OR IGNORE INTO candidato_areas (user_id, area_id) VALUES (?,?)", (uid, area_forcada))
 
-    vaga_id = request.form.get("vaga_id", type=int)
     score = None
     if vaga_id:
         vaga = vaga_no_escopo(vaga_id)
@@ -401,11 +398,76 @@ def importar_pdf():
                   (vaga_id, uid, score, now, now))
     auditar("importou_cv", f"candidato:{uid}", f"{status}: {original}")
     c = carrega_candidato(uid)
-    return jsonify({"status": status, "candidato_id": uid, "nome": c["nome"],
-                    "email": "" if c["email"].endswith("@importado.invalid") else c["email"],
-                    "telefone": c.get("telefone"), "cidade": c.get("cidade"), "areas": c["areas"],
-                    "escolaridade_label": c["escolaridade_label"], "analise": analise, "score": score,
-                    "arquivo": original})
+    return {"status": status, "candidato_id": uid, "nome": c["nome"],
+            "email": "" if c["email"].endswith("@importado.invalid") else c["email"],
+            "telefone": c.get("telefone"), "cidade": c.get("cidade"), "areas": c["areas"],
+            "escolaridade_label": c["escolaridade_label"], "analise": analise, "score": score, "arquivo": original}
+
+
+@bp.post("/importar")
+@requer("admin", "interno")
+def importar_pdf():
+    """Recebe 1 PDF (os que chegam por e-mail), analisa e cria/atualiza o perfil no banco de talentos."""
+    f = request.files.get("arquivo")
+    if not f or not f.filename:
+        return erro("Selecione um PDF.")
+    dados = f.read(current_app.config["MAX_CV_MB"] * 1024 * 1024 + 1)
+    try:
+        return jsonify(_importar_um(dados, f.filename, request.form.get("area_id", type=int),
+                                    request.form.get("vaga_id", type=int)))
+    except ErroImportacao as e:
+        return erro(str(e))
+
+
+@bp.post("/importar-zip")
+@requer("admin", "interno")
+def importar_zip():
+    """Recebe um .zip com vários PDFs (pastas internas são aceitas) e importa todos."""
+    import zipfile
+    f = request.files.get("arquivo")
+    if not f or not f.filename:
+        return erro("Selecione um arquivo .zip.")
+    max_zip = current_app.config["MAX_ZIP_MB"] * 1024 * 1024
+    dados = f.read(max_zip + 1)
+    if len(dados) > max_zip:
+        return erro(f"O .zip deve ter no máximo {current_app.config['MAX_ZIP_MB']} MB.")
+    try:
+        z = zipfile.ZipFile(io.BytesIO(dados))
+    except zipfile.BadZipFile:
+        return erro("Arquivo .zip inválido ou corrompido.")
+    limite_cv = current_app.config["MAX_CV_MB"] * 1024 * 1024
+    entradas = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename
+                and not os.path.basename(i.filename).startswith(".")]
+    if len(entradas) > current_app.config["MAX_ZIP_ARQUIVOS"]:
+        return erro(f"O .zip tem {len(entradas)} arquivos; o limite é {current_app.config['MAX_ZIP_ARQUIVOS']} por envio.")
+    area = request.form.get("area_id", type=int)
+    vaga_id = request.form.get("vaga_id", type=int)
+    itens = []
+    for info in entradas:
+        nome = info.filename
+        try:
+            nome = info.filename.encode("cp437").decode("utf-8") if not info.flag_bits & 0x800 else info.filename
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+        base = os.path.basename(nome)
+        if not base.lower().endswith(".pdf"):
+            itens.append({"status": "ignorado", "arquivo": base, "erro": "Não é PDF"})
+            continue
+        if info.file_size > limite_cv:  # tamanho descompactado declarado (protege contra zip-bomb)
+            itens.append({"status": "erro", "arquivo": base, "erro": f"Maior que {current_app.config['MAX_CV_MB']} MB"})
+            continue
+        try:
+            with z.open(info) as fh:
+                conteudo = fh.read(limite_cv + 1)
+            itens.append(_importar_um(conteudo, base, area, vaga_id))
+        except ErroImportacao as e:
+            itens.append({"status": "erro", "arquivo": base, "erro": str(e)})
+        except Exception:
+            current_app.logger.exception("Falha ao importar %s", base)
+            itens.append({"status": "erro", "arquivo": base, "erro": "Não foi possível ler o arquivo"})
+    resumo = {k: sum(1 for i in itens if i["status"] == k) for k in ("criado", "atualizado", "ja_cadastrado", "ignorado", "erro")}
+    auditar("importou_zip", "banco", f"{os.path.basename(f.filename)}: {resumo}")
+    return jsonify({"itens": itens, "resumo": resumo})
 
 
 @bp.post("/reanalisar")

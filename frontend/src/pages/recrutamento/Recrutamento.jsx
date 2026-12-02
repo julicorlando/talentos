@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Compartilhar from '../../components/Compartilhar'
 import { Alerta, Campo, Carregando, Confirmar, Gaveta, Modal, Score, Status, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
 import { api, dataBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -106,6 +107,7 @@ export function VagaCandidatos({ id, base }) {
   const [filtro, setFiltro] = useState('')
   const [aberto, setAberto] = useState(null)
   const [editando, setEditando] = useState(false)
+  const [compartilhar, setCompartilhar] = useState(false)
   if (carregando && !dados) return <Carregando />
   if (erro) return <Alerta>{erro}</Alerta>
   const { vaga, candidatos } = dados
@@ -125,6 +127,7 @@ export function VagaCandidatos({ id, base }) {
       <div className="cabecalho">
         <div><h1>{vaga.titulo}</h1><div className="muted">{vaga.loja_nome || 'Administração'} · {vaga.area_nome || 'Sem área'} · <Status valor={vaga.status} label={vaga.status} /></div></div>
         <span className="spacer" />
+        {vaga.status === 'aberta' && <button className="btn sec" onClick={() => setCompartilhar(true)}>Compartilhar</button>}
         <Link to={`${base}/banco?vaga_id=${vaga.id}`} className="btn sec">Buscar no banco de talentos</Link>
         {podeEditar && <button className="btn" onClick={() => setEditando(true)}>Editar vaga</button>}
       </div>
@@ -160,6 +163,9 @@ export function VagaCandidatos({ id, base }) {
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => { setAberto(null); recarregar() }} />}
       {editando && <VagaForm vaga={vaga} onFechar={() => setEditando(false)} onSalvo={() => { setEditando(false); recarregar() }} />}
+      {compartilhar && <Modal titulo="Compartilhar vaga" onFechar={() => setCompartilhar(false)} largura={560}>
+        <p className="muted" style={{ margin: 0 }}>Divulgue <b>{vaga.titulo}</b>. O link abre a página pública da vaga, com título e imagem na prévia.</p>
+        <Compartilhar vaga={vaga} compacto /></Modal>}
     </>
   )
 }
@@ -317,7 +323,7 @@ export function AnaliseCV({ analise, titulo = 'Análise automática do currícul
 }
 
 // ------------------------------------------------------------------ importação de PDFs recebidos por e-mail
-const STATUS_IMPORT = { criado: ['Novo no banco', 'teal'], atualizado: ['Atualizado', 'amarelo'], ja_cadastrado: ['Já tinha cadastro', 'navy'], erro: ['Erro', 'laranja'], enviando: ['Analisando…', ''] }
+const STATUS_IMPORT = { ignorado: ['Ignorado', ''], criado: ['Novo no banco', 'teal'], atualizado: ['Atualizado', 'amarelo'], ja_cadastrado: ['Já tinha cadastro', 'navy'], erro: ['Erro', 'laranja'], enviando: ['Analisando…', ''] }
 
 export function ImportarPDFs() {
   const { opcoes, usuario } = useAuth()
@@ -330,24 +336,46 @@ export function ImportarPDFs() {
   const [aberto, setAberto] = useState(null)
   const [ocupado, setOcupado] = useState(false)
 
+  const enviarForm = async (url, file) => {
+    const fd = new FormData()
+    fd.append('arquivo', file)
+    if (area) fd.append('area_id', area)
+    if (vaga) fd.append('vaga_id', vaga)
+    const r = await fetch(url, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'talentos' }, credentials: 'same-origin' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.erro || 'Falha no envio')
+    return d
+  }
+
+  const processarZip = async (zips) => {
+    for (const z of zips) {
+      const id = Date.now() + Math.random()
+      setItens((it) => [{ id, arquivo: z.name, status: 'enviando' }, ...it])
+      try {
+        const d = await enviarForm('/api/recrutamento/importar-zip', z)
+        const r = d.resumo
+        setItens((it) => [...d.itens.map((x, i) => ({ ...x, id: `${id}-${i}`, arquivo: `${z.name} › ${x.arquivo}` })), ...it.filter((x) => x.id !== id)])
+        toast(`${z.name}: ${r.criado} novo(s), ${r.atualizado} atualizado(s), ${r.ja_cadastrado} já cadastrado(s), ${r.ignorado + r.erro} ignorado(s)/com erro.`)
+      } catch (e) {
+        setItens((it) => it.map((x) => (x.id === id ? { ...x, status: 'erro', erro: e.message } : x)))
+      }
+    }
+  }
+
   const processar = async (files) => {
-    const pdfs = [...files].filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
-    if (!pdfs.length) return
+    const lista = [...files]
+    const zips = lista.filter((f) => f.name.toLowerCase().endsWith('.zip'))
+    const pdfs = lista.filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
+    if (!pdfs.length && !zips.length) return toast('Envie arquivos PDF ou ZIP.', 'erro')
     setOcupado(true)
+    if (zips.length) await processarZip(zips)
     const base = Date.now()
     const novos = pdfs.map((f, i) => ({ id: base + i, arquivo: f.name, status: 'enviando' }))
     setItens((it) => [...novos, ...it])
     for (let i = 0; i < pdfs.length; i++) {
-      const fd = new FormData()
-      fd.append('arquivo', pdfs[i])
-      if (area) fd.append('area_id', area)
-      if (vaga) fd.append('vaga_id', vaga)
       let res
-      try {
-        const r = await fetch('/api/recrutamento/importar', { method: 'POST', body: fd, headers: { 'X-Requested-With': 'talentos' }, credentials: 'same-origin' })
-        const d = await r.json().catch(() => ({}))
-        res = r.ok ? d : { status: 'erro', erro: d.erro || 'Falha no envio' }
-      } catch { res = { status: 'erro', erro: 'Falha de conexão' } }
+      try { res = await enviarForm('/api/recrutamento/importar', pdfs[i]) }
+      catch (e) { res = { status: 'erro', erro: e.message } }
       setItens((it) => it.map((x) => (x.id === novos[i].id ? { ...x, ...res, arquivo: novos[i].arquivo } : x)))
     }
     setOcupado(false)
@@ -357,7 +385,7 @@ export function ImportarPDFs() {
     <>
       <div className="cabecalho"><h1>Importar currículos (PDF)</h1><span className="spacer" />
         {usuario.role === 'admin' && <button className="btn ghost sm" onClick={async () => { const r = await api.post('/recrutamento/reanalisar'); toast(`${r.analisados} PDF(s) reanalisado(s) e triagens recalculadas.`) }}>Reanalisar todos os PDFs</button>}</div>
-      <p className="muted" style={{ maxWidth: 760 }}>Arraste os PDFs que chegam pelo e-mail. O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
+      <p className="muted" style={{ maxWidth: 760 }}>Arraste os PDFs que chegam pelo e-mail — soltos ou compactados em um arquivo <b>.zip</b> (pode ter pastas dentro). O sistema lê cada arquivo, identifica nome, contato, cidade, escolaridade, áreas, habilidades e tempo de experiência, e coloca o perfil no banco de talentos já pronto para a triagem. Se a pessoa se cadastrar depois com o mesmo e-mail, ela assume o perfil.</p>
       <div className="cartao" style={{ marginBottom: 18 }}>
         <div className="grid-2" style={{ marginBottom: 16 }}>
           <Campo label="Área (opcional)" ajuda="Adicionada a todos os PDFs deste envio, além das detectadas."><select className="input" value={area} onChange={(e) => setArea(e.target.value)}>
@@ -369,9 +397,9 @@ export function ImportarPDFs() {
           onDragOver={(e) => { e.preventDefault(); setArrastando(true) }} onDragLeave={() => setArrastando(false)}
           onDrop={(e) => { e.preventDefault(); setArrastando(false); processar(e.dataTransfer.files) }}>
           <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#007879" strokeWidth="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
-          <b>{ocupado ? 'Analisando os arquivos…' : 'Arraste os PDFs aqui ou clique para selecionar'}</b>
-          <span className="small muted">Vários arquivos de uma vez · até 5 MB cada</span>
-          <input type="file" accept="application/pdf" multiple hidden onChange={(e) => { processar(e.target.files); e.target.value = '' }} />
+          <b>{ocupado ? 'Analisando os arquivos… (um .zip grande pode levar alguns minutos)' : 'Arraste PDFs ou um .zip aqui, ou clique para selecionar'}</b>
+          <span className="small muted">Vários arquivos de uma vez · PDF até 5 MB · ZIP até 100 MB / 300 currículos</span>
+          <input type="file" accept="application/pdf,.pdf,application/zip,.zip" multiple hidden onChange={(e) => { processar(e.target.files); e.target.value = '' }} />
         </label>
       </div>
       {itens.length > 0 && (

@@ -14,9 +14,11 @@ Visual conforme o Manual de Identidade Visual (Estúdio Mola): logotipo vetorial
 
 **Segurança:** senha (hash scrypt) · **MFA por e-mail só para candidatos** (código de 6 dígitos, 10 min, 5 tentativas); a equipe entra com e-mail e senha · bloqueio após 5 senhas erradas · sessão em cookie httpOnly/Secure/SameSite · proteção CSRF · senha provisória com troca obrigatória para a equipe · “sair de todos os dispositivos” · auditoria de cada acesso a perfil/currículo · PDFs fora da pasta pública, servidos só para quem tem permissão.
 
-**Triagem inteligente de PDFs:** todo currículo enviado (pelo candidato ou importado em lote pela equipe) tem o texto extraído e analisado automaticamente: nome, e-mail, telefone, cidade, escolaridade, áreas de atuação, habilidades, CNH e anos de experiência. Campos vazios do perfil são preenchidos, a busca livre procura dentro do PDF e a triagem usa o conteúdo do currículo. PDFs escaneados (só imagem) são sinalizados para revisão manual. Perfis importados ficam no banco sem login; se a pessoa se cadastrar com o mesmo e-mail, assume o perfil.
+**Triagem inteligente de PDFs:** todo currículo enviado (pelo candidato ou importado em lote pela equipe) tem o texto extraído e analisado automaticamente: nome, e-mail, telefone, cidade, escolaridade, áreas de atuação, habilidades, CNH e anos de experiência. Campos vazios do perfil são preenchidos, a busca livre procura dentro do PDF e a triagem usa o conteúdo do currículo. PDFs escaneados (só imagem) são sinalizados para revisão manual. A importação aceita vários PDFs ou um **.zip** (até 100 MB / 300 currículos, com pastas). Perfis importados ficam no banco sem login; se a pessoa se cadastrar com o mesmo e-mail, assume o perfil.
 
 **Triagem automática (0–100):** área de interesse 30 (22 se só detectada no PDF) · palavras-chave da vaga, buscadas no perfil e no PDF (ocultas ao candidato) 30 · escolaridade mínima 15 · turno 10 · mora em Carpina/cidade próxima 10 · disponibilidade imediata 5.
+
+**Compartilhar vagas:** a página da vaga tem botões para WhatsApp, Instagram, Telegram, LinkedIn, Facebook e copiar link. O link gera prévia com título da vaga e imagem (Open Graph). No Instagram, que não aceita compartilhamento por link na web, o celular abre o menu de compartilhar e o computador copia o link.
 
 ## Tecnologia
 

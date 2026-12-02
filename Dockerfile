@@ -20,4 +20,4 @@ USER app
 VOLUME ["/data"]
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/saude')" || exit 1
-CMD ["sh", "-c", "gunicorn -w ${WEB_WORKERS:-2} --threads 4 -b 0.0.0.0:${PORT} --forwarded-allow-ips='*' --access-logfile - wsgi:app"]
+CMD ["sh", "-c", "gunicorn -w ${WEB_WORKERS:-2} --threads 4 -b 0.0.0.0:${PORT} --timeout 300 --forwarded-allow-ips='*' --access-logfile - wsgi:app"]
