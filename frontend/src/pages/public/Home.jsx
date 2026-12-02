@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArteFaixas, ArteHero } from '../../components/Arte'
+import { SeloPcD, SimboloPcD } from '../../components/Pcd'
 import { Carregando, Vazio, useAtraso, useDados } from '../../components/ui'
 import { api, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -8,6 +9,7 @@ import { Link, navegar } from '../../lib/router'
 export function VagaCard({ v }) {
   return (
     <Link to={`/vagas/${v.id}`} className="vaga-card">
+      {v.pcd && <SeloPcD />}
       <span className="eyebrow" style={{ fontSize: '.7rem' }}>{v.area_nome || 'Diversas áreas'}</span>
       <h3>{v.titulo}</h3>
       <div className="loja">{v.loja_nome || 'Shopping Carpina'}</div>
@@ -26,8 +28,9 @@ export function ListaVagas({ limite }) {
   const { opcoes } = useAuth()
   const [busca, setBusca] = useState('')
   const [area, setArea] = useState('')
+  const [pcd, setPcd] = useState(false)
   const buscaAtrasada = useAtraso(busca)
-  const { dados, carregando } = useDados(() => api.get('/publico/vagas' + qs({ q: buscaAtrasada, area })), [buscaAtrasada, area])
+  const { dados, carregando } = useDados(() => api.get('/publico/vagas' + qs({ q: buscaAtrasada, area, pcd })), [buscaAtrasada, area, pcd])
   const lista = limite ? (dados || []).slice(0, limite) : dados || []
   return (
     <>
@@ -37,9 +40,11 @@ export function ListaVagas({ limite }) {
           <option value="">Todas as áreas</option>
           {opcoes?.areas.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}
         </select>
+        <button type="button" className={'chip pcd ' + (pcd ? 'on' : '')} aria-pressed={pcd} onClick={() => setPcd(!pcd)}>
+          <SimboloPcD tamanho={18} titulo="Filtrar vagas PcD" />Vagas PcD</button>
       </div>
       {carregando && !dados ? <Carregando /> : lista.length === 0
-        ? <Vazio>Nenhuma vaga aberta {busca || area ? 'com esses filtros' : 'no momento'}. Cadastre-se no banco de talentos para ser lembrado nas próximas oportunidades.</Vazio>
+        ? <Vazio>Nenhuma vaga aberta {busca || area || pcd ? 'com esses filtros' : 'no momento'}. Cadastre-se no banco de talentos para ser lembrado nas próximas oportunidades.</Vazio>
         : <div className="vagas">{lista.map((v) => <VagaCard key={v.id} v={v} />)}</div>}
       {limite && dados?.length > limite && <div className="center" style={{ marginTop: 24 }}><Link to="/vagas" className="btn sec">Ver todas as {dados.length} vagas</Link></div>}
     </>

@@ -20,7 +20,7 @@ from ..triagem import calcula, norm
 bp = Blueprint("recrutamento", __name__, url_prefix="/api/recrutamento")
 
 CAMPOS_VAGA = ["titulo", "loja_id", "area_id", "descricao", "requisitos", "beneficios", "tipo_contrato", "turno",
-               "salario", "escolaridade_min", "palavras_chave", "quantidade", "status", "confidencial", "encerra_em"]
+               "salario", "escolaridade_min", "palavras_chave", "quantidade", "status", "confidencial", "pcd", "encerra_em"]
 
 
 def is_admin():
@@ -85,7 +85,7 @@ def _dados_vaga(d):
             v = int(v) if v not in (None, "", 0, "0") else None
         elif k == "quantidade":
             v = max(1, min(999, int(v or 1)))
-        elif k == "confidencial":
+        elif k in ("confidencial", "pcd"):
             v = 1 if v else 0
         elif k == "status":
             if v not in ("aberta", "pausada", "encerrada"):

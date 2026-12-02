@@ -20,6 +20,8 @@ def vagas():
     if area:
         sql += " AND v.area_id = ?"
         params.append(area)
+    if request.args.get("pcd") == "1":
+        sql += " AND v.pcd = 1"
     busca = (request.args.get("q") or "").strip()
     if busca:
         sql += " AND (v.titulo LIKE ? OR v.descricao LIKE ? OR (l.nome LIKE ? AND v.confidencial = 0))"

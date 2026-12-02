@@ -335,3 +335,10 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .compartilhar.compacto { border: 0; margin: 0; padding: 0; }
 .compartilhar.compacto .botoes-rede { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 520px) { .compartilhar.compacto .botoes-rede { grid-template-columns: 1fr 1fr; } }
+
+/* vaga PcD */
+.selo-pcd { display: inline-flex; align-items: center; gap: 6px; font-family: var(--f-titulo); font-weight: 700; font-size: .78rem; color: #0055A4; background: #e6eff8; border-radius: 4px; padding: 3px 9px 3px 4px; white-space: nowrap; }
+.selo-pcd.grande { font-size: .95rem; padding: 5px 12px 5px 6px; }
+.simbolo-pcd { flex: none; display: block; }
+.vaga-card .selo-pcd { position: absolute; top: 16px; right: 16px; }
+.chip.pcd { display: inline-flex; align-items: center; gap: 6px; }

@@ -63,6 +63,7 @@ def formata_vaga(v, publico=False):
     v["turno_label"] = TURNO_LABEL.get(v.get("turno") or "", "")
     v["escolaridade_label"] = ESC_LABEL.get(v.get("escolaridade_min") or "", "")
     v["confidencial"] = bool(v.get("confidencial"))
+    v["pcd"] = bool(v.get("pcd"))
     if v["confidencial"] and publico:
         v["loja_nome"] = "Loja do Shopping Carpina (confidencial)"
         v.pop("loja_id", None)

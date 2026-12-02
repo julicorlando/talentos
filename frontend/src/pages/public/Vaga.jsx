@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Compartilhar from '../../components/Compartilhar'
+import { SeloPcD } from '../../components/Pcd'
 import { Alerta, Carregando, useDados, useToast } from '../../components/ui'
 import { api, dataBR } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -31,7 +32,7 @@ export default function Vaga({ id }) {
       <div className="container detalhe-vaga">
         <div>
           <p><Link to="/vagas">← Todas as vagas</Link></p>
-          <span className="eyebrow">{v.area_nome || 'Oportunidade'}</span>
+          <div className="row" style={{ gap: 10 }}><span className="eyebrow">{v.area_nome || 'Oportunidade'}</span>{v.pcd && <SeloPcD grande />}</div>
           <h1 style={{ fontSize: '2.4rem' }}>{v.titulo}</h1>
           <p className="muted" style={{ fontSize: '1.15rem' }}>{v.loja_nome || 'Shopping Carpina'}{v.loja_segmento && !v.confidencial ? ` · ${v.loja_segmento}` : ''}</p>
           <div className="tags" style={{ marginBottom: 28 }}>
@@ -40,6 +41,8 @@ export default function Vaga({ id }) {
             {v.escolaridade_label && <span className="tag navy">{v.escolaridade_label}</span>}
             {v.quantidade > 1 && <span className="tag verde">{v.quantidade} vagas</span>}
           </div>
+          {v.pcd && <div className="alerta info" style={{ marginBottom: 20, borderColor: '#0055A4', background: '#eef4fa', color: '#0b3c6e' }}>
+            Vaga destinada a <b>pessoas com deficiência (PcD)</b>. Ao se candidatar, marque a opção PcD no seu perfil.</div>}
           {v.descricao && <><h3>Sobre a vaga</h3><p className="texto-longo">{v.descricao}</p></>}
           {v.requisitos && <><h3>Requisitos</h3><p className="texto-longo">{v.requisitos}</p></>}
           {v.beneficios && <><h3>Benefícios</h3><p className="texto-longo">{v.beneficios}</p></>}

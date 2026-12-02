@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Compartilhar from '../../components/Compartilhar'
+import { SeloPcD, SimboloPcD } from '../../components/Pcd'
 import { Alerta, Campo, Carregando, Confirmar, Gaveta, Modal, Score, Status, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
 import { api, dataBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -7,7 +8,7 @@ import { Link, navegar } from '../../lib/router'
 
 // ------------------------------------------------------------------ formulário de vaga
 const VAZIA = { titulo: '', loja_id: '', area_id: '', descricao: '', requisitos: '', beneficios: '', tipo_contrato: 'clt', turno: '',
-  salario: '', escolaridade_min: '', palavras_chave: '', quantidade: 1, status: 'aberta', confidencial: false, encerra_em: '' }
+  salario: '', escolaridade_min: '', palavras_chave: '', quantidade: 1, status: 'aberta', confidencial: false, pcd: false, encerra_em: '' }
 
 export function VagaForm({ vaga, onFechar, onSalvo }) {
   const { opcoes, usuario } = useAuth()
@@ -52,6 +53,8 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
         <Campo label="Benefícios" className="span-2"><textarea className="input" style={{ minHeight: 70 }} value={f.beneficios} onChange={set('beneficios')} /></Campo>
         <Campo label="Palavras-chave da triagem" className="span-2" ajuda="Separadas por vírgula. Não aparecem para o candidato; são buscadas nas habilidades, resumo e experiências. Ex.: vendas, atendimento, caixa">
           <input className="input" value={f.palavras_chave} onChange={set('palavras_chave')} /></Campo>
+        <label className="check span-2" style={{ alignItems: 'center' }}><input type="checkbox" checked={!!f.pcd} onChange={set('pcd')} />
+          <SimboloPcD tamanho={24} /><span><b>Vaga PcD</b> — destinada a pessoas com deficiência. O anúncio mostra o símbolo de acessibilidade e a triagem dá prioridade a candidatos PcD.</span></label>
         <label className="check span-2"><input type="checkbox" checked={!!f.confidencial} onChange={set('confidencial')} />Vaga confidencial (oculta o nome da loja no site)</label>
       </div>
       <Alerta>{erro}</Alerta>
@@ -82,7 +85,7 @@ export function VagasGestao({ base }) {
             <thead><tr><th>Vaga</th>{usuario.role === 'admin' && <th>Loja / setor</th>}<th>Área</th><th>Candidatos</th><th>Situação</th><th>Publicada</th><th /></tr></thead>
             <tbody>{dados.map((v) => (
               <tr key={v.id} className="clicavel" onClick={() => navegar(`${base}/vagas/${v.id}`)}>
-                <td><b>{v.titulo}</b>{v.confidencial && <span className="tag navy" style={{ marginLeft: 8 }}>confidencial</span>}</td>
+                <td><div className="row" style={{ gap: 8 }}><b>{v.titulo}</b>{v.pcd && <SeloPcD />}{v.confidencial && <span className="tag navy">confidencial</span>}</div></td>
                 {usuario.role === 'admin' && <td>{v.loja_nome || 'Administração'}</td>}
                 <td>{v.area_nome || '—'}</td>
                 <td><b>{v.total_candidaturas}</b></td>
@@ -125,7 +128,7 @@ export function VagaCandidatos({ id, base }) {
     <>
       <p><Link to={`${base}/vagas`}>← Vagas</Link></p>
       <div className="cabecalho">
-        <div><h1>{vaga.titulo}</h1><div className="muted">{vaga.loja_nome || 'Administração'} · {vaga.area_nome || 'Sem área'} · <Status valor={vaga.status} label={vaga.status} /></div></div>
+        <div><div className="row" style={{ gap: 10 }}><h1>{vaga.titulo}</h1>{vaga.pcd && <SeloPcD grande />}</div><div className="muted">{vaga.loja_nome || 'Administração'} · {vaga.area_nome || 'Sem área'} · <Status valor={vaga.status} label={vaga.status} /></div></div>
         <span className="spacer" />
         {vaga.status === 'aberta' && <button className="btn sec" onClick={() => setCompartilhar(true)}>Compartilhar</button>}
         <Link to={`${base}/banco?vaga_id=${vaga.id}`} className="btn sec">Buscar no banco de talentos</Link>

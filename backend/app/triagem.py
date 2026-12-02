@@ -105,6 +105,10 @@ def calcula(cand: dict, cand_area_ids, vaga: dict):
         pontos += 6
         motivos.append("Mora em cidade próxima")
 
+    if vaga.get("pcd") and cand.get("pcd"):
+        pontos += 10
+        motivos.append("PcD (vaga afirmativa)")
+
     if cand.get("disponibilidade_imediata"):
         pontos += 5
         motivos.append("Disponibilidade imediata")

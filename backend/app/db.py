@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS vagas (
     quantidade INTEGER NOT NULL DEFAULT 1,
     status TEXT NOT NULL DEFAULT 'aberta' CHECK (status IN ('aberta','pausada','encerrada')),
     confidencial INTEGER NOT NULL DEFAULT 0,
+    pcd INTEGER NOT NULL DEFAULT 0,
     criado_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
     encerra_em TEXT,
     created_at TEXT NOT NULL,
@@ -238,6 +239,7 @@ def _migrar(conn):
     # 2) colunas novas
     novas = {
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
+        "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0")],
         "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
                        ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER")],
     }

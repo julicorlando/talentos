@@ -80,7 +80,7 @@ def test_fluxo_completo(app):
     r = cand.put("/api/candidato/perfil", headers=H, json={
         "telefone": "81999990000", "cidade": "Carpina", "escolaridade": "superior", "turnos": ["tarde", "manha"],
         "habilidades": "Atendimento ao cliente, Excel, vendas consultivas", "area_ids": [vendas["id"]],
-        "disponibilidade_imediata": True})
+        "disponibilidade_imediata": True, "pcd": True})
     assert r.status_code == 200 and r.json["completude"] > 50
 
     # CV: rejeita não-PDF, aceita PDF
@@ -149,6 +149,11 @@ def test_fluxo_completo(app):
     # setores internos já vêm cadastrados
     setores = [l["nome"] for l in adm.get("/api/admin/lojas").json if l["tipo"] == "setor"]
     assert setores == sorted(["Administrativo", "Comercial", "Estacionamento", "Marketing"]) or set(setores) == {"Administrativo", "Comercial", "Estacionamento", "Marketing"}
+
+    # vaga PcD: filtro público e bônus na triagem
+    vp = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Auxiliar PcD", "pcd": True}).json
+    assert vp["pcd"] is True
+    assert [v["id"] for v in adm.get("/api/publico/vagas?pcd=1").json] == [vp["id"]]
 
     # LGPD: exclusão da conta
     assert cand.post("/api/candidato/excluir-conta", headers=H, json={"senha": "outra456"}).status_code == 200

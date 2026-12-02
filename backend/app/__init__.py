@@ -104,14 +104,14 @@ def create_app(overrides=None):
         if m:
             con = connect(app.config["DATABASE_PATH"])
             try:
-                v = con.execute("""SELECT v.titulo, v.descricao, v.confidencial, v.status, l.nome AS loja
+                v = con.execute("""SELECT v.titulo, v.descricao, v.confidencial, v.status, v.pcd, l.nome AS loja
                                    FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id WHERE v.id = ?""",
                                 (int(m.group(1)),)).fetchone()
             finally:
                 con.close()
             if v and v["status"] != "encerrada":
                 loja = "Shopping Carpina" if v["confidencial"] or not v["loja"] else v["loja"]
-                titulo = f"Vaga: {v['titulo']} · {loja}"
+                titulo = f"Vaga{' PcD' if v['pcd'] else ''}: {v['titulo']} · {loja}"
                 descricao = (" ".join((v["descricao"] or "").split())[:180] or
                              f"Candidate-se à vaga de {v['titulo']} no Shopping Carpina.")
         tags = {
