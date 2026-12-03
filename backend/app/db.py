@@ -285,6 +285,13 @@ CREATE TABLE IF NOT EXISTS buscadores_log (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS teste_sessoes (
+    vaga_id INTEGER NOT NULL REFERENCES vagas(id) ON DELETE CASCADE,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    iniciado_em REAL NOT NULL,
+    PRIMARY KEY (vaga_id, candidato_id)
+);
+
 CREATE TABLE IF NOT EXISTS rate_limits (
     chave TEXT NOT NULL,
     ts REAL NOT NULL
@@ -385,12 +392,15 @@ def _migrar(conn):
     novas = {
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
         "users": [("receber_resumo", "INTEGER NOT NULL DEFAULT 1")],
-        "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0"), ("prazo_avisado_em", "TEXT")],
-        "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'"), ("origem", "TEXT NOT NULL DEFAULT ''")],
+        "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0"), ("prazo_avisado_em", "TEXT"),
+                  ("perguntas", "TEXT"), ("fit_perfil", "TEXT"), ("teste", "TEXT")],
+        "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'"), ("origem", "TEXT NOT NULL DEFAULT ''"),
+                         ("respostas", "TEXT"), ("atende_obrigatorias", "INTEGER"), ("desejaveis_pct", "INTEGER"),
+                         ("fit_pct", "INTEGER"), ("teste_nota", "INTEGER"), ("teste_detalhe", "TEXT"), ("ia_respostas", "TEXT")],
         "candidatos": [("cv_texto", "TEXT"), ("cv_analise", "TEXT"),
                        ("origem", "TEXT NOT NULL DEFAULT 'cadastro'"), ("importado_por", "INTEGER"),
                        ("receber_avisos", "INTEGER NOT NULL DEFAULT 1"),
-                       ("lgpd_aviso_em", "TEXT"), ("retencao_aviso_em", "TEXT")],
+                       ("lgpd_aviso_em", "TEXT"), ("retencao_aviso_em", "TEXT"), ("fit_perfil", "TEXT")],
     }
     for tabela, cols in novas.items():
         existentes = _colunas(conn, tabela)

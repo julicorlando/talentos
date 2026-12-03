@@ -89,3 +89,12 @@ As vagas abertas saem em `/sitemap.xml` com dados estruturados `JobPosting` (Goo
 - Ao abrir, editar, pausar, vencer ou encerrar uma vaga, o sistema avisa o **IndexNow** (Bing e outros, sem cadastro) e, se configurado, a **Indexing API do Google**.
 - Variáveis: `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` (código da meta tag), `GOOGLE_INDEXING_JSON` (JSON ou base64 da conta de serviço, proprietária no Search Console), `INDEXNOW=0` para desligar, `ENDERECO_RUA`/`ENDERECO_CEP`.
 - Passo a passo na tela **Admin → Divulgação**.
+
+## Etapas da candidatura (opcionais, por vaga)
+
+1. **Perguntas eliminatórias** (sim/não): obrigatórias ou desejáveis. Quem não atende a uma obrigatória fica sinalizado e vai para o fim da lista — nunca é descartado automaticamente.
+2. **Fit cultural**: 6 escalas (ritmo, rotina, equipe, público, metas, horários). O candidato responde uma vez (fica no perfil) e o sistema calcula a % de compatibilidade.
+3. **Perguntas situacionais** (até 3, resposta escrita): com `ANTHROPIC_API_KEY`, a IA resume, dá nota 1–5 e destaca as melhores.
+4. **Teste rápido** (múltipla escolha, tempo opcional): modelos prontos (caixa, atendimento, informática, estoque, alimentação) ou questões próprias. Corrigido no servidor; o candidato não vê o gabarito.
+
+A **nota geral** combina triagem do perfil (40%), teste (25%), fit (15%), perguntas desejáveis (10%) e situacionais (10%), só com o que existir na vaga. Perguntas sobre estado civil, filhos, gravidez, religião, idade, saúde, aparência, política, crédito e antecedentes são bloqueadas.

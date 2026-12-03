@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { EscalaFit } from '../../components/Etapas'
 import { ICONES, Icone, Painel } from '../../components/Layout'
 import { Alerta, Campo, Carregando, Chips, Confirmar, Progresso, Status, Vazio, useDados, useToast } from '../../components/ui'
 import { api, dataBR } from '../../lib/api'
@@ -53,6 +54,7 @@ function Perfil() {
   }
 
   return (
+    <>
     <form onSubmit={salvar}>
       <div className="cabecalho"><h1>Meu perfil</h1><span className="spacer" /><button className="btn" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar perfil'}</button></div>
 
@@ -138,6 +140,26 @@ function Perfil() {
       <div style={{ marginTop: 18 }}><Alerta>{erro}</Alerta></div>
       <div className="row" style={{ marginTop: 18 }}><span className="spacer" /><button className="btn lg" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar perfil'}</button></div>
     </form>
+    <JeitoDeTrabalhar inicial={dados.fit_perfil} />
+    </>
+  )
+}
+
+function JeitoDeTrabalhar({ inicial }) {
+  const toast = useToast()
+  const { dados: eixos } = useDados(() => api.get('/candidato/fit/eixos'))
+  const [fit, setFit] = useState(inicial)
+  const [salvando, setSalvando] = useState(false)
+  if (!eixos) return null
+  const completo = eixos.every((e) => fit?.[e.id])
+  return (
+    <div className="cartao" style={{ marginTop: 18 }}>
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-verde)' }} /><h2>Como você prefere trabalhar</h2></div>
+      <p className="small muted" style={{ marginTop: 0 }}>Opcional. Algumas vagas comparam o ambiente da loja com o seu jeito de trabalhar. Não existe resposta certa: seja sincero(a), assim você encontra vagas que combinam com você.</p>
+      <EscalaFit eixos={eixos} valor={fit} onChange={setFit} />
+      <div className="row" style={{ marginTop: 10 }}><span className="spacer" />
+        <button type="button" className="btn sec" disabled={!completo || salvando} onClick={async () => { setSalvando(true); try { await api.put('/candidato/fit', { fit }); toast('Salvo.') } finally { setSalvando(false) } }}>Salvar</button></div>
+    </div>
   )
 }
 

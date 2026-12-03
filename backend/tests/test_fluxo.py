@@ -1061,3 +1061,93 @@ def test_google_indexing_token(app, monkeypatch):
         assert seo._token_google(seo._credenciais_google(app.config)) == "tok"
     assert capturado["jwt"]["scope"] == "https://www.googleapis.com/auth/indexing"
     assert capturado["jwt"]["iss"] == cred["client_email"]
+
+
+def test_etapas_da_candidatura(app):
+    """Perguntas eliminatórias, fit cultural, situacionais e teste: candidatura, correção e visão do recrutador."""
+    adm = _admin(app)
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    modelos = adm.get("/api/recrutamento/etapas/modelos").json
+    caixa = next(m for m in modelos["testes"] if m["id"] == "caixa")
+    assert len(modelos["eixos_fit"]) == 6 and len(caixa["questoes"]) == 7
+    # pergunta proibida é barrada
+    r = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Caixa", "perguntas": [{"texto": "Você tem filhos?"}]})
+    assert r.status_code == 400 and "filhos" in r.json["erro"]
+    fit_vaga = {"ritmo": 5, "rotina": 2, "equipe": 4, "publico": 5, "metas": 3, "horario": 5}
+    corpo = {"titulo": "Operador(a) de caixa", "area_id": areas["Caixa / Operador(a)"],
+             "perguntas": [{"texto": "Pode trabalhar aos domingos e feriados?", "tipo": "sim_nao", "obrigatoria": True},
+                           {"texto": "Tem experiência com caixa?", "tipo": "sim_nao"},
+                           {"texto": "Um cliente diz que recebeu o troco errado. O que você faz?", "tipo": "aberta"}],
+             "fit_perfil": fit_vaga, "teste": {"titulo": caixa["titulo"], "tempo_min": 10, "questoes": caixa["questoes"]}}
+    v = adm.post("/api/recrutamento/vagas", headers=H, json=corpo).json
+    assert v["perguntas"][0]["obrigatoria"] and v["teste"]["questoes"][0]["correta"] == 0
+    # o público não vê gabarito nem o perfil da vaga
+    pub = app.test_client().get(f"/api/publico/vagas/{v['id']}").json
+    assert pub["etapas"] == {"perguntas": 2, "situacionais": 1, "fit": True,
+                             "teste": {"questoes": 7, "tempo_min": 10, "titulo": caixa["titulo"]}}
+    assert "teste" not in pub and "fit_perfil" not in pub and "correta" not in str(pub)
+    # candidato A: atende tudo, acerta o teste
+    a = _candidato(app, "ana@ex.com", "Ana Souza", [areas["Caixa / Operador(a)"]])
+    assert a.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H, json={}).json["erro"].startswith("Responda")
+    t = a.post(f"/api/candidato/vagas/{v['id']}/teste", headers=H).json
+    assert len(t["questoes"]) == 7 and "correta" not in str(t) and 590 <= t["segundos_restantes"] <= 600
+    p_ids = [p["id"] for p in v["perguntas"]]
+    respostas = {p_ids[0]: "sim", p_ids[1]: "sim", p_ids[2]: "Peço desculpas, confiro o valor e corrijo o troco na hora."}
+    certas = {q_["id"]: q_["correta"] for q_ in v["teste"]["questoes"]}
+    r = a.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H, json={"respostas": respostas, "teste_respostas": certas})
+    assert r.json["erro"].startswith("Conte como você prefere")
+    r = a.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H,
+               json={"respostas": respostas, "teste_respostas": certas, "fit": fit_vaga})
+    assert r.status_code == 200, r.json
+    assert a.get("/api/candidato/perfil").json["fit_perfil"] == fit_vaga  # o fit fica no perfil
+    # candidato B: não trabalha aos domingos, erra metade, fit oposto
+    b = _candidato(app, "bia@ex.com", "Bia Lima", [areas["Caixa / Operador(a)"]])
+    b.post(f"/api/candidato/vagas/{v['id']}/teste", headers=H)
+    erradas = {q_["id"]: (q_["correta"] + 1) % len(q_["opcoes"]) if i % 2 else q_["correta"] for i, q_ in enumerate(v["teste"]["questoes"])}
+    oposto = {k: 6 - val for k, val in fit_vaga.items()}
+    r = b.post(f"/api/candidato/vagas/{v['id']}/candidatar", headers=H,
+               json={"respostas": {p_ids[0]: "nao", p_ids[1]: "nao", p_ids[2]: "Não sei bem."}, "teste_respostas": erradas, "fit": oposto})
+    assert r.status_code == 200, r.json
+    lista = adm.get(f"/api/recrutamento/vagas/{v['id']}/candidatos").json["candidatos"]
+    assert [c["nome"] for c in lista] == ["Ana Souza", "Bia Lima"]
+    ea, eb = lista[0]["etapas"], lista[1]["etapas"]
+    assert ea["atende_obrigatorias"] is True and ea["teste_nota"] == 100 and ea["fit_pct"] == 100
+    assert eb["atende_obrigatorias"] is False and eb["nao_atende"] == ["Pode trabalhar aos domingos e feriados?"]
+    assert eb["teste_nota"] == 57 and eb["fit_pct"] < 50 and ea["nota_geral"] > eb["nota_geral"]
+    # detalhe no perfil (recrutador)
+    det = adm.get(f"/api/recrutamento/candidatos/{lista[1]['id']}").json["candidaturas"][0]["etapas"]
+    assert det["perguntas"][2]["resposta"] == "Não sei bem." and det["teste_detalhe"]["acertos"] == 4
+    assert len(det["fit_detalhes"]) == 6 and det["tem_teste"]
+    assert any(not q_["ok"] for q_ in det["teste_detalhe"]["questoes"])
+    # vaga sem etapas continua funcionando como antes
+    v2 = adm.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Repositor(a)"}).json
+    assert a.post(f"/api/candidato/vagas/{v2['id']}/candidatar", headers=H, json={}).status_code == 200
+    # editar: tirar o teste
+    assert adm.put(f"/api/recrutamento/vagas/{v['id']}", headers=H, json={"teste": None}).json["teste"] is None
+
+
+def test_ia_situacionais(app, monkeypatch):
+    from app import etapas, analise_ia
+    app.config["ANTHROPIC_API_KEY"] = "x"
+    app.config["TESTING"] = False
+    monkeypatch.setattr(analise_ia, "_chamar", lambda cfg, prompt: {
+        "respostas": [{"id": "p1", "nota": 5, "comentario": "Resolve com calma."}], "resumo": "Boa postura.", "destaque": True})
+    rodou = []
+    import threading
+    monkeypatch.setattr(threading, "Thread", lambda target, daemon=True: type("T", (), {"start": lambda self: (target(), rodou.append(1))})())
+    with app.app_context():
+        from app.db import get_db, agora
+        db = get_db()
+        db.execute("INSERT INTO users (nome, email, senha_hash, role, created_at) VALUES ('C','c@x.com','!','candidato',?)", (agora(),))
+        uid = db.execute("SELECT id FROM users WHERE email='c@x.com'").fetchone()[0]
+        db.execute("""INSERT INTO vagas (titulo, perguntas, created_at, updated_at) VALUES ('Vendedor', ?, ?, ?)""",
+                   ('[{"id":"p1","tipo":"aberta","texto":"Cliente irritado?","obrigatoria":false}]', agora(), agora()))
+        vid = db.execute("SELECT MAX(id) FROM vagas").fetchone()[0]
+        db.execute("INSERT INTO candidaturas (vaga_id, candidato_id, respostas, created_at, updated_at) VALUES (?,?,?,?,?)",
+                   (vid, uid, '{"p1":"Escuto e resolvo"}', agora(), agora()))
+        cid = db.execute("SELECT MAX(id) FROM candidaturas").fetchone()[0]
+        db.commit()
+        assert etapas.agendar_ia_situacionais(app, cid)
+        ia = etapas.carrega_json(db.execute("SELECT ia_respostas FROM candidaturas WHERE id = ?", (cid,)).fetchone()[0])
+    assert ia["nota"] == 5 and ia["destaque"] and rodou
+    app.config["TESTING"] = True

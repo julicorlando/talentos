@@ -12,6 +12,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 from ..converter import EXTENSOES, ErroConversao, extensao, nome_pdf, para_pdf
 from .. import avisos, mailer, seo
 from .. import entrevistas as ent_mod
+from .. import etapas
 
 from ..analise_cv import extrair_texto
 from ..compactar import compactar_pdf
@@ -102,14 +103,42 @@ def _dados_vaga(d):
     return out
 
 
+def _etapas_vaga(d, dados):
+    """Valida perguntas, fit e teste do corpo da requisição. Devolve mensagem de erro ou None."""
+    if "perguntas" in d:
+        perguntas, msg = etapas.normaliza_perguntas(d.get("perguntas"))
+        if msg:
+            return msg
+        dados["perguntas"] = json.dumps(perguntas, ensure_ascii=False) if perguntas else None
+    if "fit_perfil" in d:
+        fit = etapas.normaliza_fit(d.get("fit_perfil"))
+        dados["fit_perfil"] = json.dumps(fit) if fit else None
+    if "teste" in d:
+        teste, msg = etapas.normaliza_teste(d.get("teste"))
+        if msg:
+            return msg
+        dados["teste"] = json.dumps(teste, ensure_ascii=False) if teste else None
+    return None
+
+
+@bp.get("/etapas/modelos")
+@requer("admin", "lojista", "interno")
+def modelos_etapas():
+    return jsonify({"testes": etapas.modelos_publicos(), "eixos_fit": etapas.EIXOS_FIT})
+
+
 @bp.post("/vagas")
 @requer("admin", "lojista", "interno")
 def criar_vaga():
     if not is_admin() and not g.user["pode_publicar"]:
         return erro("Seu usuário não tem permissão para publicar vagas.", 403)
-    dados = _dados_vaga(request.get_json(silent=True) or {})
+    corpo = request.get_json(silent=True) or {}
+    dados = _dados_vaga(corpo)
     if len(dados.get("titulo", "")) < 3:
         return erro("Informe o título da vaga.")
+    msg = _etapas_vaga(corpo, dados)
+    if msg:
+        return erro(msg)
     if not is_admin():
         dados["loja_id"] = g.user["loja_id"]
     dados.setdefault("status", "aberta")
@@ -133,7 +162,11 @@ def editar_vaga(vid):
         return erro("Vaga não encontrada.", 404)
     if not is_admin() and not g.user["pode_publicar"]:
         return erro("Seu usuário não tem permissão para editar vagas.", 403)
-    dados = _dados_vaga(request.get_json(silent=True) or {})
+    corpo = request.get_json(silent=True) or {}
+    dados = _dados_vaga(corpo)
+    msg = _etapas_vaga(corpo, dados)
+    if msg:
+        return erro(msg)
     if not is_admin():
         dados.pop("loja_id", None)
     if not dados:
@@ -216,7 +249,7 @@ def candidatos_da_vaga(vid):
     if not vaga:
         return erro("Vaga não encontrada.", 404)
     rows = q("""SELECT c.id AS candidatura_id, c.status, c.score, c.observacao, c.created_at AS candidatou_em,
-                       u.id, u.nome, u.email, cd.*
+                       c.respostas, c.teste_nota, c.ia_respostas, cd.fit_perfil AS cand_fit, u.id, u.nome, u.email, cd.*
                 FROM candidaturas c JOIN users u ON u.id = c.candidato_id JOIN candidatos cd ON cd.user_id = u.id
                 WHERE c.vaga_id = ? ORDER BY c.score DESC, c.created_at""", (vid,))
     out = []
@@ -231,8 +264,12 @@ def candidatos_da_vaga(vid):
                    ORDER BY inicio DESC LIMIT 1""", (r["candidatura_id"],), one=True)
         item["entrevista"] = ent_mod.formata(ent) if ent else None
         item["favorito"] = bool(q("SELECT 1 FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], r["id"]), one=True))
+        item["etapas"] = etapas.resultado(vaga, r, r["cand_fit"], score)
+        for k in ("respostas", "ia_respostas", "cand_fit", "fit_perfil"):
+            item.pop(k, None)
         out.append(item)
-    out.sort(key=lambda i: (-i["score"], i["candidatou_em"]))
+    # quem não atende a uma pergunta obrigatória vai para o fim (sinalizado, nunca descartado)
+    out.sort(key=lambda i: (i["etapas"]["atende_obrigatorias"] is False, -i["etapas"]["nota_geral"], i["candidatou_em"]))
     return jsonify({"vaga": formata_vaga(vaga), "candidatos": out})
 
 
@@ -390,7 +427,8 @@ def ver_candidato(uid):
     c = carrega_candidato(uid)
     if not c:
         return erro("Candidato não encontrado.", 404)
-    sql = """SELECT c.id, c.status, c.score, c.observacao, c.created_at, c.vaga_id AS vid, v.id AS vaga_id, v.titulo, l.nome AS loja_nome
+    sql = """SELECT c.id, c.status, c.score, c.observacao, c.created_at, c.vaga_id AS vid, v.id AS vaga_id, v.titulo, l.nome AS loja_nome,
+                    c.respostas, c.teste_nota, c.teste_detalhe, c.ia_respostas, v.perguntas, v.fit_perfil, v.teste IS NOT NULL AS tem_teste
              FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id LEFT JOIN lojas l ON l.id = v.loja_id
              WHERE c.candidato_id = ?"""
     params = [uid]
@@ -401,6 +439,10 @@ def ver_candidato(uid):
     for cc in c["candidaturas"]:
         cc["status_label"] = STATUS_LABEL.get(cc["status"])
         cc["entrevistas"] = [ent_mod.formata(e) for e in q("SELECT * FROM entrevistas WHERE candidatura_id = ? ORDER BY inicio", (cc["id"],))]
+        cc["etapas"] = etapas.resultado(cc, cc, c.get("fit_perfil"), cc["score"], detalhado=True)
+        cc["etapas"]["tem_teste"] = bool(cc.pop("tem_teste"))
+        for k in ("respostas", "teste_detalhe", "ia_respostas", "perguntas", "fit_perfil"):
+            cc.pop(k, None)
     c["notas"] = notas_visiveis(uid)
     c["marcadores"] = [m["marcador"] for m in q("SELECT marcador FROM candidato_marcadores WHERE candidato_id = ? ORDER BY marcador COLLATE NOCASE", (uid,))]
     c["favorito"] = bool(q("SELECT 1 FROM favoritos WHERE user_id = ? AND candidato_id = ?", (g.user["id"], uid), one=True))

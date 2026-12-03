@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Compartilhar from '../../components/Compartilhar'
+import { FluxoCandidatura } from '../../components/Etapas'
 import { SeloPcD } from '../../components/Pcd'
 import { Alerta, Carregando, useDados, useToast } from '../../components/ui'
 import { api, dataBR } from '../../lib/api'
@@ -12,6 +13,7 @@ export default function Vaga({ id }) {
   const { dados: v, erro, carregando } = useDados(() => api.get(`/publico/vagas/${id}`), [id])
   const [enviando, setEnviando] = useState(false)
   const [msg, setMsg] = useState(null)
+  const [fluxo, setFluxo] = useState(null)
   const { query } = useRota()
 
   // Conta a visualização (1 por visitante por dia) e de onde a pessoa veio
@@ -35,14 +37,28 @@ export default function Vaga({ id }) {
   if (carregando) return <Carregando />
   if (erro) return <div className="container secao"><Alerta>{erro}</Alerta><p style={{ marginTop: 16 }}><Link to="/vagas">← Ver vagas abertas</Link></p></div>
 
+  const temEtapas = v.etapas && (v.etapas.perguntas || v.etapas.situacionais || v.etapas.fit || v.etapas.teste)
+  const enviar = async (extra = {}) => {
+    let origem = ''
+    try { origem = sessionStorage.getItem(`origem_vaga_${id}`) || '' } catch { /* sem armazenamento */ }
+    const r = await api.post(`/candidato/vagas/${id}/candidatar`, { origem: origem || 'site', ...extra })
+    toast(r.mensagem); setMsg({ tipo: 'ok', texto: r.mensagem }); setFluxo(null)
+  }
   const candidatar = async () => {
     if (!usuario) return navegar(`/entrar?proximo=/vagas/${id}`)
     setEnviando(true); setMsg(null)
     try {
-      let origem = ''
-      try { origem = sessionStorage.getItem(`origem_vaga_${id}`) || '' } catch { /* sem armazenamento */ }
-      const r = await api.post(`/candidato/vagas/${id}/candidatar`, { origem: origem || 'site' })
-      toast(r.mensagem); setMsg({ tipo: 'ok', texto: r.mensagem })
+      if (temEtapas) {
+        // confere o perfil antes de começar as etapas, para ninguém fazer o teste e travar no fim
+        const p = await api.get('/candidato/perfil')
+        if (!p.telefone || !p.escolaridade || !p.cidade) {
+          setMsg({ tipo: '', texto: 'Complete seu perfil (telefone, cidade e escolaridade) antes de se candidatar.', perfil: true })
+          return
+        }
+        setFluxo({ fit: p.fit_perfil })
+        return
+      }
+      await enviar()
     } catch (e) {
       setMsg({ tipo: '', texto: e.message, perfil: e.data?.codigo === 'perfil_incompleto' })
     } finally { setEnviando(false) }
@@ -77,6 +93,10 @@ export default function Vaga({ id }) {
             ? <button className="btn bloco lg" onClick={candidatar} disabled={enviando || usuario?.role === 'admin' || usuario?.role === 'lojista'}>
                 {usuario ? 'Quero me candidatar' : 'Entrar para me candidatar'}</button>
             : <Alerta tipo="aviso">Esta vaga está pausada no momento.</Alerta>}
+          {temEtapas && v.status === 'aberta' && v.inscricoes_abertas && <p className="small muted" style={{ marginTop: 10 }}>
+            Esta candidatura tem {[v.etapas.perguntas && 'perguntas rápidas', v.etapas.situacionais && 'perguntas sobre situações do dia a dia', v.etapas.fit && 'seu jeito de trabalhar',
+              v.etapas.teste && `um teste de ${v.etapas.teste.questoes} questões${v.etapas.teste.tempo_min ? ` (${v.etapas.teste.tempo_min} min)` : ''}`].filter(Boolean).join(', ')}. Leva poucos minutos.</p>}
+          {fluxo && <FluxoCandidatura vaga={v} fitAtual={fluxo.fit} onFechar={() => setFluxo(null)} onEnviar={enviar} />}
           {msg && <div style={{ marginTop: 14 }}><Alerta tipo={msg.tipo}>{msg.texto}{msg.perfil && <> <Link to="/candidato">Completar perfil →</Link></>}</Alerta></div>}
           {!usuario && <p className="small muted" style={{ marginTop: 14 }}>Ainda não tem conta? <Link to={`/cadastro?proximo=/vagas/${id}`}>Cadastre-se grátis</Link>.</p>}
           <Compartilhar vaga={v} />

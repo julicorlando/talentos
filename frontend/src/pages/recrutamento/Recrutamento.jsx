@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { EtapasVaga, ResultadoEtapas, SelosEtapas } from '../../components/Etapas'
 import Compartilhar from '../../components/Compartilhar'
 import { SeloPcD, SimboloPcD } from '../../components/Pcd'
 import { Alerta, Campo, Carregando, Confirmar, Gaveta, Modal, Score, Status, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
@@ -8,7 +9,8 @@ import { Link, navegar } from '../../lib/router'
 
 // ------------------------------------------------------------------ formulário de vaga
 const VAZIA = { titulo: '', loja_id: '', area_id: '', descricao: '', requisitos: '', beneficios: '', tipo_contrato: 'clt', turno: '',
-  salario: '', escolaridade_min: '', palavras_chave: '', quantidade: 1, status: 'aberta', confidencial: false, pcd: false, encerra_em: '' }
+  salario: '', escolaridade_min: '', palavras_chave: '', quantidade: 1, status: 'aberta', confidencial: false, pcd: false, encerra_em: '',
+  perguntas: [], fit_perfil: null, teste: null }
 
 export function VagaForm({ vaga, onFechar, onSalvo }) {
   const { opcoes, usuario } = useAuth()
@@ -59,6 +61,7 @@ export function VagaForm({ vaga, onFechar, onSalvo }) {
         <label className="check span-2" style={{ alignItems: 'center' }}><input type="checkbox" checked={!!f.pcd} onChange={set('pcd')} />
           <SimboloPcD tamanho={24} /><span><b>Vaga PcD</b> — destinada a pessoas com deficiência. O anúncio mostra o símbolo de acessibilidade e a triagem dá prioridade a candidatos PcD.</span></label>
         <label className="check span-2"><input type="checkbox" checked={!!f.confidencial} onChange={set('confidencial')} />Vaga confidencial (oculta o nome da loja no site)</label>
+        <EtapasVaga f={f} setF={setF} />
       </div>
       <Alerta>{erro}</Alerta>
     </Modal>
@@ -160,11 +163,12 @@ export function VagaCandidatos({ id, base }) {
       {lista.length === 0 ? <div style={{ marginTop: 16 }}><Vazio>Nenhuma candidatura {filtro ? 'nesta situação' : 'ainda'}.</Vazio></div> : (
         <div className="cartao tabela-wrap" style={{ marginTop: 16 }}>
           <table className="tabela">
-            <thead><tr><th>Aderência</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Entrevista</th><th>Etapa do processo</th></tr></thead>
+            <thead><tr><th title="Triagem do perfil + teste + fit + perguntas">Nota</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Entrevista</th><th>Etapa do processo</th></tr></thead>
             <tbody>{lista.map((c) => (
               <tr key={c.candidatura_id} className="clicavel" onClick={() => setAberto(c.id)}>
-                <td><Score valor={c.score} motivos={c.motivos} /></td>
-                <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b><div className="small muted">{c.motivos.slice(0, 2).join(' · ')}</div></td>
+                <td><Score valor={c.etapas?.nota_geral ?? c.score} motivos={[`Perfil: ${c.score}`, ...c.motivos]} /></td>
+                <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b><div className="small muted">{c.motivos.slice(0, 2).join(' · ')}</div>
+                  <SelosEtapas e={c.etapas} /></td>
                 <td>{c.cidade}</td>
                 <td>{c.escolaridade_label}</td>
                 <td>{c.tem_cv ? <a href={`/api/recrutamento/candidatos/${c.id}/cv`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a> : '—'}</td>
@@ -243,7 +247,8 @@ export function CandidatoGaveta({ id, onFechar, onAlterado }) {
           <AnotacoesPerfil c={c} id={id} onMudou={(novo) => { setDados({ ...c, ...novo }); onAlterado?.() }} />
           {c.candidaturas?.length > 0 && <div><h3>Candidaturas{usuario.role === 'lojista' ? ' na sua loja' : usuario.role === 'interno' ? ' no seu setor' : ''}</h3>
             <table className="tabela"><tbody>{c.candidaturas.map((x) => <tr key={x.id}><td>{x.titulo}<div className="small muted">{x.loja_nome}</div>
-              {x.entrevistas?.filter((e) => e.status !== 'cancelada').map((e) => <div key={e.id} className="small"><EntrevistaResumo e={e} /></div>)}</td>
+              {x.entrevistas?.filter((e) => e.status !== 'cancelada').map((e) => <div key={e.id} className="small"><EntrevistaResumo e={e} /></div>)}
+              <SelosEtapas e={x.etapas} /><ResultadoEtapas e={x.etapas} /></td>
               <td>{dataBR(x.created_at)}</td><td><Status valor={x.status} label={x.status_label} /></td></tr>)}</tbody></table></div>}
           {usuario.role === 'admin' && (
             <div className="row" style={{ borderTop: '1px solid var(--borda)', paddingTop: 16 }}>

@@ -41,6 +41,8 @@ def formata_candidato(row, area_ids, incluir_contato=True):
     c["turnos_lista"] = [t for t in (c.get("turnos") or "").split(",") if t]
     c["completude"] = completude(c, len(area_ids))
     c["tem_cv"] = bool(c.get("cv_arquivo"))
+    from .etapas import carrega_json
+    c["fit_perfil"] = carrega_json(c.get("fit_perfil"))
     for b in CAMPOS_BOOL:
         if b in c:
             c[b] = bool(c[b])
@@ -68,6 +70,19 @@ def formata_vaga(v, publico=False):
     encerra = (v.get("encerra_em") or "")[:10]
     v["inscricoes_abertas"] = v.get("status") == "aberta" and (not encerra or encerra >= hoje_local())
     v.pop("prazo_avisado_em", None)
+    from .etapas import carrega_json, teste_para_candidato
+    v["perguntas"] = carrega_json(v.get("perguntas"), [])
+    v["fit_perfil"] = carrega_json(v.get("fit_perfil"))
+    v["teste"] = carrega_json(v.get("teste"))
+    if publico:
+        # o candidato só vê o resumo das etapas; as questões do teste chegam ao iniciar, sem gabarito
+        v["etapas"] = {"perguntas": len([p for p in v["perguntas"] if p["tipo"] == "sim_nao"]),
+                       "situacionais": len([p for p in v["perguntas"] if p["tipo"] == "aberta"]),
+                       "fit": bool(v["fit_perfil"]),
+                       "teste": {"questoes": len(v["teste"]["questoes"]), "tempo_min": v["teste"]["tempo_min"],
+                                 "titulo": v["teste"]["titulo"]} if v["teste"] else None}
+        v.pop("fit_perfil", None)
+        v.pop("teste", None)
     if v["confidencial"] and publico:
         v["loja_nome"] = "Loja do Shopping Carpina (confidencial)"
         v.pop("loja_id", None)

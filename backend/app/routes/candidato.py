@@ -1,10 +1,12 @@
 import json
+import time
 import os
 import secrets
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
 from .. import entrevistas as ent_mod
+from .. import etapas
 from ..routes.publico import ORIGENS
 from ..rotinas import inscricoes_abertas_sql
 from ..converter import ErroConversao, nome_pdf, para_pdf
@@ -198,13 +200,76 @@ def candidatar(vid):
         x("UPDATE candidaturas SET status = 'recebida', updated_at = ? WHERE vaga_id = ? AND candidato_id = ? "
           "AND status = 'desistiu'", (agora(), vid, uid))
         return jsonify({"ok": True, "mensagem": "Você já se candidatou a esta vaga."})
+    corpo = request.get_json(silent=True) or {}
+    perguntas = etapas.carrega_json(vaga["perguntas"], [])
+    vaga_fit = etapas.carrega_json(vaga["fit_perfil"])
+    teste = etapas.carrega_json(vaga["teste"])
+    # 1 e 3: perguntas eliminatórias e situacionais
+    respostas = etapas.limpa_respostas(perguntas, corpo.get("respostas"))
+    falta = etapas.faltando(perguntas, respostas)
+    if falta:
+        return erro(f"Responda a pergunta: “{falta}”", 400, codigo="etapas")
+    # 2: fit cultural (fica salvo no perfil e vale para as próximas vagas)
+    if vaga_fit:
+        fit = etapas.normaliza_fit(corpo.get("fit")) or etapas.carrega_json(cand.get("fit_perfil"))
+        if not fit:
+            return erro("Conte como você prefere trabalhar (as 6 escalas) para concluir.", 400, codigo="etapas")
+        x("UPDATE candidatos SET fit_perfil = ? WHERE user_id = ?", (json.dumps(fit), uid))
+    # 4: teste (corrigido no servidor; o tempo conta a partir de quando o candidato abriu o teste)
+    teste_nota = teste_detalhe = None
+    if teste:
+        sessao = q("SELECT iniciado_em FROM teste_sessoes WHERE vaga_id = ? AND candidato_id = ?", (vid, uid), one=True)
+        if not sessao:
+            return erro("Faça o teste rápido da vaga para concluir.", 400, codigo="etapas")
+        teste_nota, det = etapas.corrigir(teste, corpo.get("teste_respostas"))
+        duracao = time.time() - sessao["iniciado_em"]
+        det["minutos"] = round(duracao / 60, 1)
+        det["fora_do_tempo"] = bool(teste["tempo_min"]) and duracao > teste["tempo_min"] * 60 + 90
+        teste_detalhe = json.dumps(det, ensure_ascii=False)
     score, _ = calcula(cand, areas_do_candidato(uid), vaga)
+    av = etapas.avaliar_perguntas(perguntas, respostas)
     now = agora()
-    origem = str((request.get_json(silent=True) or {}).get("origem") or "")[:20]
+    origem = str(corpo.get("origem") or "")[:20]
     origem = origem if origem in ORIGENS else "site"
-    x("INSERT INTO candidaturas (vaga_id, candidato_id, score, origem, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-      (vid, uid, score, origem, now, now))
+    cid = x("""INSERT INTO candidaturas (vaga_id, candidato_id, score, origem, respostas, atende_obrigatorias, desejaveis_pct,
+                                         teste_nota, teste_detalhe, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (vid, uid, score, origem, json.dumps(respostas, ensure_ascii=False) if respostas else None,
+             None if av["atende_obrigatorias"] is None else int(av["atende_obrigatorias"]), av["desejaveis_pct"],
+             teste_nota, teste_detalhe, now, now))
+    if any(p["tipo"] == "aberta" for p in perguntas):
+        etapas.agendar_ia_situacionais(current_app._get_current_object(), cid)
     return jsonify({"ok": True, "mensagem": "Candidatura enviada! Acompanhe o andamento em Minhas candidaturas."})
+
+
+@bp.post("/vagas/<int:vid>/teste")
+@requer("candidato")
+def iniciar_teste(vid):
+    """Entrega as questões (sem gabarito) e marca o início; abrir de novo não reinicia o tempo."""
+    vaga = q("SELECT * FROM vagas WHERE id = ? AND status = 'aberta'", (vid,), one=True)
+    teste = etapas.carrega_json(vaga["teste"]) if vaga else None
+    if not teste:
+        return erro("Esta vaga não tem teste.", 404)
+    uid = g.user["id"]
+    x("INSERT OR IGNORE INTO teste_sessoes (vaga_id, candidato_id, iniciado_em) VALUES (?,?,?)", (vid, uid, time.time()))
+    ini = q("SELECT iniciado_em FROM teste_sessoes WHERE vaga_id = ? AND candidato_id = ?", (vid, uid), one=True)["iniciado_em"]
+    restante = max(0, int(teste["tempo_min"] * 60 - (time.time() - ini))) if teste["tempo_min"] else None
+    return jsonify({**etapas.teste_para_candidato(teste), "segundos_restantes": restante})
+
+
+@bp.put("/fit")
+@requer("candidato")
+def salvar_fit():
+    fit = etapas.normaliza_fit((request.get_json(silent=True) or {}).get("fit"))
+    if not fit:
+        return erro("Responda as 6 escalas.")
+    x("UPDATE candidatos SET fit_perfil = ? WHERE user_id = ?", (json.dumps(fit), g.user["id"]))
+    return jsonify({"fit_perfil": fit})
+
+
+@bp.get("/fit/eixos")
+@requer("candidato")
+def eixos_fit():
+    return jsonify(etapas.EIXOS_FIT)
 
 
 @bp.post("/candidaturas/<int:cid>/desistir")
@@ -222,7 +287,7 @@ def exportar():
     uid = g.user["id"]
     dados = {
         "perfil": carrega_candidato(uid),
-        "candidaturas": q("""SELECT v.titulo, c.status, c.created_at FROM candidaturas c
+        "candidaturas": q("""SELECT v.titulo, c.status, c.created_at, c.respostas, c.teste_nota FROM candidaturas c
                              JOIN vagas v ON v.id = c.vaga_id WHERE c.candidato_id = ?""", (uid,)),
         "acessos_ao_seu_perfil": q("""SELECT user_nome AS quem, acao, created_at FROM auditoria
                                       WHERE alvo = ? ORDER BY id DESC LIMIT 200""", (f"candidato:{uid}",)),

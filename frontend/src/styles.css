@@ -392,3 +392,38 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .barra-rel .fundo { background: #eef1f4; border-radius: 3px; height: 14px; overflow: hidden; }
 .barra-rel .fundo i { display: block; height: 100%; background: var(--petroleo); }
 .barra-rel b { text-align: right; }
+
+/* ===== etapas da candidatura (perguntas, fit cultural, teste) ===== */
+.etapas-vaga { border-top: 1px solid var(--borda); padding-top: 10px; }
+.etapa { border: 1px solid var(--borda); border-radius: 6px; padding: 10px 14px; margin: 8px 0; background: #fff; }
+.etapa > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.etapa > summary::-webkit-details-marker { display: none; }
+.etapa > summary::before { content: '▸'; color: var(--petroleo); transition: transform .15s; }
+.etapa[open] > summary::before { transform: rotate(90deg); }
+.etapa-linha { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.etapa-linha .input { flex: 1 1 260px; }
+.teste-lista { padding-left: 20px; margin: 10px 0; }
+.teste-lista li { padding: 6px 0; border-bottom: 1px dashed var(--borda); }
+
+.fit-escalas { display: grid; gap: 12px; }
+.fit-eixo { border: 0; padding: 0; margin: 0; min-width: 0; }
+.fit-eixo legend { padding: 0; margin-bottom: 2px; }
+.fit-polos { display: flex; justify-content: space-between; gap: 12px; font-size: .82rem; color: var(--texto-2); }
+.fit-polos span:last-child { text-align: right; }
+.fit-pontos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 4px; }
+.fit-ponto { min-height: 44px; border: 1px solid var(--borda); border-radius: 6px; background: #fff; font: inherit; font-weight: 600; color: var(--texto-2); cursor: pointer; }
+.fit-ponto:hover { border-color: var(--petroleo); }
+.fit-ponto.on { background: var(--petroleo); border-color: var(--petroleo); color: #fff; }
+.fit-ponto:focus-visible { outline: 2px solid var(--marinho); outline-offset: 2px; }
+
+.passos-barra { display: flex; gap: 4px; flex: 1; min-width: 120px; }
+.passos-barra i { flex: 1; height: 6px; border-radius: 3px; background: #e6eaf0; }
+.passos-barra i.on { background: var(--petroleo); }
+.pergunta { border: 0; padding: 10px 0; margin: 0; border-bottom: 1px solid var(--borda); min-width: 0; }
+.pergunta legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.pergunta .btn { min-width: 88px; }
+.opcao { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin: 6px 0; border: 1px solid var(--borda); border-radius: 6px; cursor: pointer; }
+.opcao input { margin-top: 3px; }
+.opcao.on { border-color: var(--petroleo); background: #eef7f7; }
+.resultado-etapas { margin-top: 6px; }
+.resultado-etapas > summary { cursor: pointer; color: var(--petroleo); }
