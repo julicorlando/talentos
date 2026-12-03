@@ -81,3 +81,11 @@ Uma rotina interna roda a cada 5 minutos (uma única execução por período, me
 `ROTINAS=0` desliga tudo. Backups podem ser baixados em **Admin → Backups**; cada .zip traz um LEIA-ME com o passo a passo para restaurar.
 
 As vagas abertas saem em `/sitemap.xml` com dados estruturados `JobPosting` (Google for Jobs). Defina `ENDERECO_RUA` e `ENDERECO_CEP` para o Google mostrar o endereço completo.
+
+## Buscas de emprego (Google, Bing, Jooble...)
+
+- Cada vaga aberta tem dados estruturados `JobPosting` (cargo, salário, turno, escolaridade, endereço do shopping) e título/descrição voltados a "vagas de emprego em Carpina - PE e região".
+- `/sitemap.xml`, `/vagas.xml` (formato Jooble/Talent.com) e `/vagas.rss`.
+- Ao abrir, editar, pausar, vencer ou encerrar uma vaga, o sistema avisa o **IndexNow** (Bing e outros, sem cadastro) e, se configurado, a **Indexing API do Google**.
+- Variáveis: `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` (código da meta tag), `GOOGLE_INDEXING_JSON` (JSON ou base64 da conta de serviço, proprietária no Search Console), `INDEXNOW=0` para desligar, `ENDERECO_RUA`/`ENDERECO_CEP`.
+- Passo a passo na tela **Admin → Divulgação**.

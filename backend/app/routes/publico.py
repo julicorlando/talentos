@@ -101,7 +101,7 @@ def dados_titular():
 
 
 ORIGENS = {"whatsapp", "instagram", "facebook", "linkedin", "telegram", "link", "google", "email", "site", "direto", "outro",
-           "aviso"}
+           "aviso", "agregador", "rss"}
 ROBOS = ("bot", "crawler", "spider", "preview", "facebookexternalhit", "whatsapp/", "telegrambot", "slurp", "headless")
 
 

@@ -72,8 +72,15 @@ class Config:
     ROTINAS = _bool("ROTINAS", True)
 
     # Endereço da vaga para o Google (vagas de emprego)
-    ENDERECO_RUA = os.environ.get("ENDERECO_RUA", "")
-    ENDERECO_CEP = os.environ.get("ENDERECO_CEP", "")
+    ENDERECO_RUA = os.environ.get("ENDERECO_RUA", "Rodovia PE-41, Bairro Novo")
+    ENDERECO_CEP = os.environ.get("ENDERECO_CEP", "55819-900")
+
+    # Buscas de emprego: verificação no Google Search Console / Bing Webmaster (só o código do meta tag),
+    # conta de serviço do Google para a Indexing API (JSON ou base64) e IndexNow (Bing etc., ligado por padrão)
+    GOOGLE_SITE_VERIFICATION = os.environ.get("GOOGLE_SITE_VERIFICATION", "")
+    BING_SITE_VERIFICATION = os.environ.get("BING_SITE_VERIFICATION", "")
+    GOOGLE_INDEXING_JSON = os.environ.get("GOOGLE_INDEXING_JSON", "")
+    INDEXNOW = _bool("INDEXNOW", True)
     ENDERECO_CIDADE = os.environ.get("ENDERECO_CIDADE", "Carpina")
     ENDERECO_UF = os.environ.get("ENDERECO_UF", "PE")
 

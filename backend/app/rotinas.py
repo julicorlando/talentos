@@ -56,6 +56,8 @@ def avisar_prazos():
             msgs.append(mailer.montar_prazo_encerrado(dest["email"], dest["nome"], v["titulo"], v["total"],
                                                       f"{url}{base}/vagas/{v['id']}"))
         x("UPDATE vagas SET prazo_avisado_em = ? WHERE id = ?", (agora(), v["id"]))
+        from . import seo
+        seo.notificar(v["id"], removida=True)  # tira a vaga do Google/Bing
     mailer.enviar_lote(msgs)
     return len(vagas)
 

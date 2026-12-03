@@ -10,7 +10,7 @@ import secrets
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from ..converter import EXTENSOES, ErroConversao, extensao, nome_pdf, para_pdf
-from .. import avisos, mailer
+from .. import avisos, mailer, seo
 from .. import entrevistas as ent_mod
 
 from ..analise_cv import extrair_texto
@@ -121,6 +121,7 @@ def criar_vaga():
     out = formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True))
     if dados["status"] == "aberta":
         out["avisos_enviados"] = avisos.disparar(vid)
+        seo.notificar_estado(vid)
     return jsonify(out)
 
 
@@ -159,6 +160,8 @@ def editar_vaga(vid):
     out = formata_vaga(q(SQL_VAGA + " WHERE v.id = ?", (vid,), one=True))
     if dados.get("status") == "aberta" and v["status"] != "aberta":  # vaga reaberta
         out["avisos_enviados"] = avisos.disparar(vid)
+    if v["status"] == "aberta" or dados.get("status") == "aberta":  # Google/Bing: atualiza ou tira do ar
+        seo.notificar_estado(vid)
     return jsonify(out)
 
 
@@ -198,8 +201,11 @@ def enviar_avisos(vid):
 @bp.delete("/vagas/<int:vid>")
 @requer("admin")
 def excluir_vaga(vid):
+    era_aberta = q("SELECT status FROM vagas WHERE id = ?", (vid,), one=True)
     x("DELETE FROM vagas WHERE id = ?", (vid,))
     auditar("vaga_excluida", f"vaga:{vid}")
+    if era_aberta and era_aberta["status"] == "aberta":
+        seo.notificar(vid, removida=True)
     return jsonify({"ok": True})
 
 

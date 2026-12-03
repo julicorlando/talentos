@@ -27,8 +27,12 @@ services:
       - BACKUP_MANTER=${BACKUP_MANTER:-14}
       - BACKUP_HORA=${BACKUP_HORA:-3}
       # Endereço usado nas vagas publicadas no Google (vagas de emprego)
-      - ENDERECO_RUA=${ENDERECO_RUA:-}
-      - ENDERECO_CEP=${ENDERECO_CEP:-}
+      - ENDERECO_RUA=${ENDERECO_RUA:-Rodovia PE-41, Bairro Novo}
+      - ENDERECO_CEP=${ENDERECO_CEP:-55819-900}
+      # Buscas de emprego (ver Admin → Divulgação)
+      - GOOGLE_SITE_VERIFICATION=${GOOGLE_SITE_VERIFICATION:-}
+      - BING_SITE_VERIFICATION=${BING_SITE_VERIFICATION:-}
+      - GOOGLE_INDEXING_JSON=${GOOGLE_INDEXING_JSON:-}
     volumes:
       - talentos-dados:/data
 

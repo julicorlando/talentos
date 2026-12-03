@@ -275,6 +275,16 @@ CREATE TABLE IF NOT EXISTS duplicados_ignorados (
     PRIMARY KEY (a, b)
 );
 
+CREATE TABLE IF NOT EXISTS buscadores_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canal TEXT NOT NULL,
+    url TEXT NOT NULL,
+    acao TEXT NOT NULL,
+    ok INTEGER NOT NULL DEFAULT 0,
+    resposta TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS rate_limits (
     chave TEXT NOT NULL,
     ts REAL NOT NULL

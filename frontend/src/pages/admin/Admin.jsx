@@ -16,6 +16,7 @@ export default function AreaAdmin() {
     { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
     { to: '/admin/relatorios', label: 'Relatórios', icone: <Icone d={ICONES.grafico} /> },
     { to: '/admin/duplicados', label: 'Duplicados', icone: <Icone d={ICONES.duplicado} /> },
+    { to: '/admin/divulgacao', label: 'Divulgação', icone: <Icone d={ICONES.megafone} /> },
     { to: '/admin/importar', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
     { to: '/admin/buscar-email', label: 'Buscar em e-mail', icone: <Icone d={ICONES.email} /> },
     { to: '/admin/lojas', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
@@ -35,6 +36,7 @@ export default function AreaAdmin() {
   else if (path === '/admin/importar') pagina = <ImportarPDFs />
   else if (path === '/admin/relatorios') pagina = <Relatorios />
   else if (path === '/admin/duplicados') pagina = <Duplicados />
+  else if (path === '/admin/divulgacao') pagina = <Divulgacao />
   else if (path === '/admin/lgpd') pagina = <Lgpd />
   else if (path === '/admin/backups') pagina = <Backups />
   else if (path === '/admin/buscar-email') pagina = <BuscarEmail />
@@ -472,7 +474,7 @@ function BuscarEmail() {
 // ------------------------------------------------------------------ relatórios
 const ORIGEM_NOME = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', telegram: 'Telegram',
   link: 'Link copiado', google: 'Google', email: 'E-mail', aviso: 'Aviso por e-mail', site: 'Site', direto: 'Acesso direto', outro: 'Outros sites',
-  importacao: 'Importação pelo RH', cadastro: 'Cadastro no site', importado: 'Importados (PDF/e-mail)' }
+  importacao: 'Importação pelo RH', agregador: 'Sites de vagas (Jooble etc.)', rss: 'RSS', cadastro: 'Cadastro no site', importado: 'Importados (PDF/e-mail)' }
 
 function Barras({ itens, rotulo = (i) => i.origem, valor = (i) => i.total }) {
   const max = Math.max(1, ...itens.map(valor))
@@ -657,5 +659,83 @@ function DecisoesTitulares({ decisoes }) {
         <div className="tabela-wrap"><table className="tabela"><thead><tr><th>Pessoa</th><th>Decisão</th><th>Quando</th></tr></thead>
           <tbody>{lista.map((x, i) => <tr key={i}><td>{x.quem}</td><td><span className={'tag ' + DECISAO[x.acao][1]}>{DECISAO[x.acao][0]}</span></td><td className="small">{dataHoraBR(x.quando)}</td></tr>)}</tbody></table></div>}
     </div>
+  )
+}
+
+
+// ------------------------------------------------------------------ divulgação nas buscas de emprego
+function Copiavel({ valor }) {
+  const toast = useToast()
+  return <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><code style={{ wordBreak: 'break-all' }}>{valor}</code>
+    <button className="btn ghost sm" onClick={() => { navigator.clipboard?.writeText(valor); toast('Copiado.') }}>Copiar</button></span>
+}
+
+function Passo({ feito, titulo, children }) {
+  return <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 10, padding: '12px 0', borderTop: '1px solid var(--borda)' }}>
+    <span aria-label={feito ? 'feito' : 'pendente'} style={{ fontSize: 20, lineHeight: 1 }}>{feito ? '✅' : '⬜'}</span>
+    <div><b>{titulo}</b><div className="small" style={{ marginTop: 4 }}>{children}</div></div></div>
+}
+
+function Divulgacao() {
+  const toast = useToast()
+  const { dados: d, carregando, recarregar } = useDados(() => api.get('/admin/divulgacao'))
+  const [ocupado, setOcupado] = useState(false)
+  if (carregando || !d) return <Carregando />
+  const dominio = d.url.replace(/^https?:\/\//, '')
+  return (
+    <>
+      <div className="cabecalho"><h1>Divulgação nas buscas de emprego</h1><span className="spacer" />
+        <button className="btn" disabled={ocupado || !d.vagas_publicadas} onClick={async () => { setOcupado(true); try { const r = await api.post('/admin/divulgacao/notificar'); toast(`${r.enviadas} vaga(s) enviada(s) aos buscadores.`); setTimeout(recarregar, 4000) } finally { setOcupado(false) } }}>
+          Avisar buscadores agora</button></div>
+      <div className="kpis">
+        <div className="kpi"><small>Vagas publicadas</small><b>{d.vagas_publicadas}</b><span className="small muted">abertas e no prazo</span></div>
+        <div className="kpi"><small>Google (aviso imediato)</small><b>{d.canais.google ? 'Ligado' : 'Desligado'}</b><span className="small muted">{d.canais.google ? d.google_conta : 'veja o passo 3'}</span></div>
+        <div className="kpi"><small>Bing e outros (IndexNow)</small><b>{d.canais.indexnow ? 'Ligado' : 'Desligado'}</b><span className="small muted">automático, sem cadastro</span></div>
+      </div>
+      <Alerta tipo="info">Toda vaga aberta já sai pronta para o <b>Google Empregos</b> (dados estruturados com cargo, salário, turno, escolaridade e o endereço do shopping) e o site se apresenta como <b>“vagas de emprego em {d.endereco.cidade} - {d.endereco.uf} e região”</b> — {d.regiao}. Quando uma vaga abre, muda, pausa, vence ou é encerrada, o sistema avisa os buscadores na hora.</Alerta>
+
+      <div className="cartao" style={{ marginTop: 18 }}>
+        <div className="cartao-titulo"><span className="marca" /><h2>Passo a passo (uma vez só)</h2></div>
+        <Passo feito={d.verificacao.google} titulo="1. Google Search Console — dizer ao Google que o site é seu">
+          Entre em <a href="https://search.google.com/search-console" target="_blank" rel="noreferrer">search.google.com/search-console</a>, adicione a propriedade <b>Prefixo do URL</b> <code>{d.url}</code> e escolha a verificação por <b>Tag HTML</b>. Copie só o código do <code>content="..."</code> e cadastre no Coolify a variável <code>GOOGLE_SITE_VERIFICATION</code>. Depois do deploy, clique em Verificar e, em <b>Sitemaps</b>, envie: <Copiavel valor={d.feeds.sitemap} />
+        </Passo>
+        <Passo feito={d.verificacao.bing} titulo="2. Bing Webmaster Tools (Bing, DuckDuckGo, Copilot)">
+          Em <a href="https://www.bing.com/webmasters" target="_blank" rel="noreferrer">bing.com/webmasters</a> dá para <b>importar do Google Search Console</b> com um clique (depois do passo 1). Se preferir verificar por tag, use a variável <code>BING_SITE_VERIFICATION</code>. O aviso imediato (IndexNow) já funciona sem esse cadastro.
+        </Passo>
+        <Passo feito={d.canais.google} titulo="3. Aviso imediato ao Google (Indexing API) — opcional, recomendado">
+          Faz a vaga aparecer no Google em minutos, em vez de dias. No <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console</a>: crie um projeto → ative a <b>Web Search Indexing API</b> → crie uma <b>conta de serviço</b> e baixe a chave <b>JSON</b>. No Search Console, em Configurações → Usuários e permissões, adicione o e-mail da conta de serviço como <b>Proprietário</b>. Cole o conteúdo do JSON na variável <code>GOOGLE_INDEXING_JSON</code> do Coolify (marque como segredo) e faça o deploy.
+        </Passo>
+        <Passo feito={false} titulo="4. Sites que juntam vagas (Jooble, Talent.com, Careerjet)">
+          Eles leem o arquivo de vagas abaixo e publicam de graça (com opção paga para destaque). Envie o endereço abaixo: no <a href="https://br.jooble.org/how-jooble-works" target="_blank" rel="noreferrer">Jooble</a> (botão para empresas, com plano gratuito), no <a href="https://www.talent.com/integrations" target="_blank" rel="noreferrer">Talent.com</a> (integração por arquivo XML) e, no <a href="https://www.careerjet.com.br/" target="_blank" rel="noreferrer">Careerjet</a>, pelo formulário de contato.
+          <div style={{ marginTop: 6 }}><Copiavel valor={d.feeds.xml} /></div>
+          As candidaturas que vierem desses sites aparecem em Relatórios como “Sites de vagas”.
+        </Passo>
+        <Passo feito={false} titulo="5. Indeed">
+          Desde 31/03/2026 o Indeed só aceita arquivos de vagas gratuitos de sistemas de recrutamento integrados a ele. Ele continua lendo sozinho páginas públicas de vagas, e as nossas já estão no formato que ele entende. Para garantir, dá para publicar as vagas mais importantes direto no <a href="https://br.indeed.com/hire" target="_blank" rel="noreferrer">Indeed para empresas</a> (grátis), com o link da vaga do site.
+        </Passo>
+        <Passo feito={!!d.endereco.rua} titulo="Endereço usado nas vagas">
+          {d.endereco.rua}, {d.endereco.cidade} - {d.endereco.uf}, CEP {d.endereco.cep}. Para mudar, use as variáveis <code>ENDERECO_RUA</code> e <code>ENDERECO_CEP</code>.
+        </Passo>
+      </div>
+
+      <div className="cartao">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Endereços para divulgação</h2></div>
+        <table className="tabela"><tbody>
+          <tr><td>Mapa do site (Google, Bing)</td><td><Copiavel valor={d.feeds.sitemap} /></td></tr>
+          <tr><td>Arquivo de vagas (Jooble e outros)</td><td><Copiavel valor={d.feeds.xml} /></td></tr>
+          <tr><td>RSS (leitores de notícias, automações)</td><td><Copiavel valor={d.feeds.rss} /></td></tr>
+        </tbody></table>
+        <p className="small muted" style={{ marginBottom: 0 }}>Teste como o Google vê uma vaga em <a href="https://search.google.com/test/rich-results" target="_blank" rel="noreferrer">Teste de pesquisa aprimorada</a> (cole o link de uma vaga aberta de {dominio}).</p>
+      </div>
+
+      <div className="cartao tabela-wrap">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-navy)' }} /><h2>Últimos avisos aos buscadores</h2></div>
+        {d.ultimos.length === 0 ? <Vazio>Nenhum aviso ainda. Eles são enviados quando uma vaga abre, muda ou sai do ar.</Vazio> :
+          <table className="tabela"><thead><tr><th>Quando</th><th>Buscador</th><th>Vaga</th><th>Situação</th></tr></thead>
+            <tbody>{d.ultimos.map((u, i) => <tr key={i}><td className="small">{dataHoraBR(u.created_at)}</td><td>{u.canal === 'google' ? 'Google' : 'IndexNow (Bing etc.)'}</td>
+              <td className="small">{u.url.replace(d.url, '')} · {u.acao}</td>
+              <td>{u.ok ? <span className="tag verde">aceito</span> : <span className="tag laranja" title={u.resposta}>falhou</span>}</td></tr>)}</tbody></table>}
+      </div>
+    </>
   )
 }

@@ -104,6 +104,34 @@ def create_app(overrides=None):
         resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
+    @app.get("/vagas.xml")
+    def feed_vagas():
+        from . import seo
+        resp = app.response_class(seo.feed_xml(), mimetype="application/xml")
+        resp.headers["Cache-Control"] = "public, max-age=900"
+        return resp
+
+    @app.get("/vagas.rss")
+    def rss_vagas():
+        from . import seo
+        resp = app.response_class(seo.feed_rss(), mimetype="application/rss+xml")
+        resp.headers["Cache-Control"] = "public, max-age=900"
+        return resp
+
+    @app.get("/<string:arquivo>.txt")
+    def chave_indexnow(arquivo):
+        """Arquivo de verificação do IndexNow (Bing e outros buscadores)."""
+        from . import seo
+        from .db import connect
+        con = connect(app.config["DATABASE_PATH"])
+        try:
+            chave = seo.chave_indexnow(con)
+        finally:
+            con.close()
+        if arquivo != chave:
+            return "Não encontrado", 404
+        return app.response_class(chave, mimetype="text/plain")
+
     @app.get("/api/saude")
     def saude():
         return jsonify({"ok": True, "hora": agora()})
@@ -114,86 +142,14 @@ def create_app(overrides=None):
             return "Frontend não compilado. Rode `npm run build` em /frontend.", 503
         with open(index, encoding="utf-8") as fh:
             html = fh.read()
-        meta = _meta_compartilhamento(caminho)
-        if "<title>" in meta:
-            html = re.sub(r"<title>.*?</title>", "", html, count=1, flags=re.S)
-        html = html.replace("</head>", meta + "</head>", 1)
+        from . import seo
+        html = re.sub(r"<title>.*?</title>", "", html, count=1, flags=re.S)
+        html = re.sub(r'<meta name="description"[^>]*>', "", html, count=1)
+        html = html.replace("</head>", seo.meta_pagina(caminho) + "</head>", 1)
         resp = app.response_class(html, mimetype="text/html")
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
-    def _meta_compartilhamento(caminho):
-        """Open Graph para o link da vaga aparecer com título e imagem no WhatsApp, Facebook, LinkedIn etc."""
-        from html import escape
-        from .db import connect
-        url = app.config["PUBLIC_URL"]
-        titulo = "Banco de Talentos · Shopping Carpina"
-        descricao = "Vagas abertas nas lojas do Shopping Carpina. Cadastre seu currículo e candidate-se."
-        m = re.fullmatch(r"vagas/(\d+)", caminho or "")
-        if m:
-            con = connect(app.config["DATABASE_PATH"])
-            try:
-                v = con.execute("""SELECT v.*, l.nome AS loja
-                                   FROM vagas v LEFT JOIN lojas l ON l.id = v.loja_id WHERE v.id = ?""",
-                                (int(m.group(1)),)).fetchone()
-            finally:
-                con.close()
-            if v and v["status"] != "encerrada":
-                loja = "Shopping Carpina" if v["confidencial"] or not v["loja"] else v["loja"]
-                titulo = f"Vaga{' PcD' if v['pcd'] else ''}: {v['titulo']} · {loja}"
-                descricao = (" ".join((v["descricao"] or "").split())[:180] or
-                             f"Candidate-se à vaga de {v['titulo']} no Shopping Carpina.")
-        tags = {
-            "og:type": "website", "og:site_name": "Banco de Talentos · Shopping Carpina", "og:title": titulo,
-            "og:description": descricao, "og:url": f"{url}/{caminho}".rstrip("/"), "og:image": f"{url}/og-image.png",
-            "og:image:width": "1200", "og:image:height": "630", "og:locale": "pt_BR",
-        }
-        out = "".join(f'<meta property="{k}" content="{escape(str(val))}" />' for k, val in tags.items())
-        out += ('<meta name="twitter:card" content="summary_large_image" />'
-                f'<meta name="description" content="{escape(descricao)}" />')
-        if m:
-            out = out + f"<title>{escape(titulo)}</title>"
-            if v and v["status"] != "encerrada":
-                out += _vaga_google(v, url, caminho)
-            else:
-                out += '<meta name="robots" content="noindex" />'
-        return out
-
-    def _vaga_google(v, url, caminho):
-        """Dados estruturados JobPosting: a vaga aparece na busca de empregos do Google."""
-        import json
-        from html import escape
-        from .db import hoje_local
-        encerra = (v["encerra_em"] or "")[:10]
-        if v["status"] != "aberta" or (encerra and encerra < hoje_local()):
-            return '<meta name="robots" content="noindex" />'
-        cfg = app.config
-        loja = "Shopping Carpina" if v["confidencial"] or not v["loja"] else v["loja"]
-        partes = [("", v["descricao"]), ("Requisitos", v["requisitos"]), ("Benefícios", v["beneficios"])]
-        descricao = "".join(f"<p>{'<b>' + t + ':</b><br>' if t else ''}{escape((txt or '').strip())}</p>".replace("\n", "<br>")
-                            for t, txt in partes if (txt or "").strip()) or f"<p>Vaga de {v['titulo']} no Shopping Carpina.</p>"
-        tipos = {"clt": "FULL_TIME", "temporario": "TEMPORARY", "estagio": "INTERN", "aprendiz": "PART_TIME",
-                 "pj": "CONTRACTOR", "freelancer": "CONTRACTOR"}
-        endereco = {"@type": "PostalAddress", "addressLocality": cfg["ENDERECO_CIDADE"], "addressRegion": cfg["ENDERECO_UF"],
-                    "addressCountry": "BR"}
-        if cfg.get("ENDERECO_RUA"):
-            endereco["streetAddress"] = cfg["ENDERECO_RUA"]
-        if cfg.get("ENDERECO_CEP"):
-            endereco["postalCode"] = cfg["ENDERECO_CEP"]
-        dados = {
-            "@context": "https://schema.org/", "@type": "JobPosting", "title": v["titulo"], "description": descricao,
-            "datePosted": v["created_at"][:10], "employmentType": tipos.get(v["tipo_contrato"] or "", "OTHER"),
-            "hiringOrganization": {"@type": "Organization", "name": loja, "sameAs": url, "logo": f"{url}/logo.png"},
-            "jobLocation": {"@type": "Place", "address": endereco}, "directApply": True,
-            "identifier": {"@type": "PropertyValue", "name": "Shopping Carpina", "value": str(v["id"])},
-            "url": f"{url}/{caminho}",
-        }
-        if encerra:
-            dados["validThrough"] = f"{encerra}T23:59:59-03:00"
-        if v["quantidade"] and v["quantidade"] > 1:
-            dados["totalJobOpenings"] = v["quantidade"]
-        js = json.dumps(dados, ensure_ascii=False).replace("</", "<\\/")
-        return f'<script type="application/ld+json">{js}</script>'
 
 
     @app.get("/", defaults={"caminho": ""})

@@ -81,5 +81,6 @@ export const ICONES = {
   grafico: 'M3 3v18h18M7 15v3M12 10v8M17 6v12',
   duplicado: 'M9 9h11v11H9zM5 15H4V4h11v1',
   cadeado: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  megafone: 'M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1zM16 8a5 5 0 0 1 0 8M19 5a9 9 0 0 1 0 14',
   backup: 'M4 7c0-2 3.6-3 8-3s8 1 8 3-3.6 3-8 3-8-1-8-3zM4 7v10c0 2 3.6 3 8 3s8-1 8-3V7M4 12c0 2 3.6 3 8 3s8-1 8-3',
 }

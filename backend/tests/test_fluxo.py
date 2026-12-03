@@ -311,7 +311,7 @@ def test_zip_e_compartilhamento(app, tmp_path):
     app3 = create_app({"DATA_DIR": app.config["DATA_DIR"], "TESTING": True})
     os.environ.pop("STATIC_DIR")
     html = app3.test_client().get(f"/vagas/{v['id']}").get_data(as_text=True)
-    assert 'og:title" content="Vaga: Vendedor(a) · Shopping Carpina"' in html and "<title>X</title>" not in html
+    assert 'og:title" content="Vaga de Vendedor(a) em Carpina - PE · Shopping Carpina"' in html and "<title>X</title>" not in html
     assert "Atendimento &amp; vendas" in html
 
 
@@ -974,3 +974,90 @@ def test_completa_decisoes_antigas(tmp_path):
     con = sqlite3.connect(f"{d}/talentos.db")
     assert con.execute("SELECT detalhe FROM auditoria WHERE acao = 'titular_excluiu_dados'").fetchone()[0] == \
         "Perfil importado do arquivo “Certidão Nasc Luiane.pdf”"
+
+
+def test_buscas_de_emprego(monkeypatch, tmp_path):
+    """Google (JobPosting + Indexing API), IndexNow, feed XML/RSS e textos voltados a Carpina e região."""
+    import json as _json
+    estatico = tmp_path / "static"
+    estatico.mkdir()
+    (estatico / "index.html").write_text('<html><head><meta name="description" content="x" /><title>T</title></head><body></body></html>')
+    monkeypatch.setenv("STATIC_DIR", str(estatico))
+    app = create_app({"DATA_DIR": tempfile.mkdtemp(), "TESTING": True, "COOKIE_SECURE": False,
+                      "ADMIN_EMAIL": "admin@shoppingcarpina.com.br", "ADMIN_PASSWORD": "Admin12345",
+                      "GOOGLE_SITE_VERIFICATION": "abc123"})
+    adm = _admin(app)
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    v = adm.post("/api/recrutamento/vagas", headers=H, json={
+        "titulo": "Vendedor(a)", "area_id": areas["Vendas / Atendimento"], "descricao": "Atender clientes", "turno": "tarde",
+        "salario": "R$ 1.518,00 + comissão", "escolaridade_min": "medio", "beneficios": "VT, VR", "encerra_em": "2099-01-31"}).json
+    assert app.extensions["buscadores"][-1] == (f"http://localhost:5173/vagas/{v['id']}", False) or \
+        app.extensions["buscadores"][-1][1] is False
+    pub = app.test_client()
+    html = pub.get(f"/vagas/{v['id']}").data.decode()
+    assert html.count("<title>") == 1 and "Vaga de Vendedor(a) em Carpina - PE" in html
+    assert html.count('name="description"') == 1 and 'google-site-verification" content="abc123"' in html
+    d = _json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S).group(1))
+    assert d["baseSalary"]["value"]["value"] == 1518.0 and d["baseSalary"]["currency"] == "BRL"
+    assert d["jobLocation"]["address"]["postalCode"] == "55819-900" and d["workHours"] == "Tarde"
+    assert d["educationRequirements"]["credentialCategory"] == "high school" and d["occupationalCategory"] == "Vendas / Atendimento"
+    home = pub.get("/").data.decode()
+    assert "Vagas de emprego em Carpina - PE e região" in home and "Paudalho" in home and '"ShoppingCenter"' in home
+    assert 'name="robots" content="noindex"' in pub.get("/entrar").data.decode()
+    # feeds para agregadores
+    xml = pub.get("/vagas.xml").data.decode()
+    assert f'<job id="{v["id"]}">' in xml and "<![CDATA[Carpina, PE]]>" in xml and "1.518,00" in xml
+    from xml.dom import minidom
+    xml_ok = minidom.parseString(xml.encode())
+    assert xml_ok.getElementsByTagName("job")
+    rss = pub.get("/vagas.rss").data.decode()
+    assert "<rss" in rss and "Vendedor(a)" in rss
+    # IndexNow: arquivo da chave
+    with app.app_context():
+        from app import seo
+        chave = seo.chave_indexnow()
+        assert seo.salario_numero("1.500 a 2.000") == (1500.0, 2000.0) and seo.salario_numero("a combinar") is None
+    assert pub.get(f"/{chave}.txt").data.decode() == chave
+    assert pub.get("/qualquer.txt").status_code == 404
+    # vaga pausada sai do ar: aviso de remoção
+    adm.put(f"/api/recrutamento/vagas/{v['id']}", headers=H, json={"status": "pausada"})
+    assert app.extensions["buscadores"][-1][1] is True
+    assert f"/vagas/{v['id']}" not in pub.get("/vagas.xml").data.decode()
+    painel = adm.get("/api/admin/divulgacao").json
+    assert painel["canais"] == {"indexnow": True, "google": False} and painel["verificacao"]["google"]
+
+
+def test_google_indexing_token(app, monkeypatch):
+    """Assinatura da conta de serviço do Google (RS256) e chamada à Indexing API, sem rede."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import json as _json
+    import jwt
+    chave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = chave.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    cred = {"client_email": "talentos@projeto.iam.gserviceaccount.com", "private_key": pem}
+    import base64
+    app.config["GOOGLE_INDEXING_JSON"] = base64.b64encode(_json.dumps(cred).encode()).decode()
+    from app import seo
+    capturado = {}
+
+    class Resp:
+        status = 200
+        def __init__(self, corpo): self.corpo = corpo
+        def read(self, *a): return self.corpo
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def falso_urlopen(req, timeout=0):
+        corpo = urllib.parse.parse_qs(req.data.decode())
+        capturado["jwt"] = jwt.decode(corpo["assertion"][0], chave.public_key(), algorithms=["RS256"],
+                                      audience="https://oauth2.googleapis.com/token")
+        return Resp(b'{"access_token": "tok", "expires_in": 3600}')
+    import urllib.parse
+    monkeypatch.setattr(seo.urllib.request, "urlopen", falso_urlopen)
+    with app.app_context():
+        assert seo.canais()["google"]
+        seo._token.update(valor=None, expira=0)
+        assert seo._token_google(seo._credenciais_google(app.config)) == "tok"
+    assert capturado["jwt"]["scope"] == "https://www.googleapis.com/auth/indexing"
+    assert capturado["jwt"]["iss"] == cred["client_email"]

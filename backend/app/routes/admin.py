@@ -452,6 +452,26 @@ def compactar_existentes():
     return jsonify({"tarefa": tid})
 
 
+# ------------------------------------------------------------------ divulgação nas buscas de emprego
+@bp.get("/divulgacao")
+@requer("admin")
+def divulgacao():
+    from .. import seo
+    return jsonify(seo.painel())
+
+
+@bp.post("/divulgacao/notificar")
+@requer("admin")
+def divulgacao_notificar():
+    """Reenvia todas as vagas abertas ao Google/Bing (útil logo após configurar)."""
+    from .. import seo
+    vagas = seo.vagas_abertas()
+    for v in vagas:
+        seo.notificar(v["id"])
+    auditar("divulgou_vagas", "buscadores", f"{len(vagas)} vaga(s)")
+    return jsonify({"enviadas": len(vagas), "canais": seo.canais()})
+
+
 # ------------------------------------------------------------------ backups
 @bp.get("/backups")
 @requer("admin")
