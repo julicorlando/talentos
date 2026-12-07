@@ -1,7 +1,9 @@
-from flask import Blueprint, jsonify, request
+import json
+
+from flask import Blueprint, current_app, g, jsonify, request
 
 from ..db import agora, q, x
-from ..security import erro, ip_cliente, le_token, usuario_atual
+from ..security import erro, ip_cliente, le_token, limitar, usuario_atual
 from ..rotinas import inscricoes_abertas_sql
 from ..servicos import SQL_VAGA, formata_vaga, opcoes
 
@@ -101,7 +103,7 @@ def dados_titular():
 
 
 ORIGENS = {"whatsapp", "instagram", "facebook", "linkedin", "telegram", "link", "google", "email", "site", "direto", "outro",
-           "aviso", "agregador", "rss"}
+           "aviso", "agregador", "rss", "convite"}
 ROBOS = ("bot", "crawler", "spider", "preview", "facebookexternalhit", "whatsapp/", "telegrambot", "slurp", "headless")
 
 
@@ -125,3 +127,139 @@ def registrar_visualizacao(vid):
     x("INSERT OR IGNORE INTO vaga_visualizacoes (vaga_id, visitante, dia, origem, created_at) VALUES (?,?,?,?,?)",
       (vid, visitante, agora()[:10], origem, agora()))
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ autocadastro de lojas (link de convite)
+@bp.get("/convite-loja/<token>")
+def convite_loja(token):
+    from .. import lojas_cadastro as lc
+    if not lc.convite_valido(token):
+        return erro("Este link de cadastro expirou ou foi desativado. Peça um novo à administração do shopping.", 404)
+    return jsonify({"ok": True, "segmentos": lc.SEGMENTOS})
+
+
+@bp.get("/convite-loja/<token>/cnpj/<path:cnpj>")
+@limitar("cnpj", 20, 600)
+def convite_loja_cnpj(token, cnpj):
+    from .. import lojas_cadastro as lc
+    if not lc.convite_valido(token):
+        return erro("Link expirado.", 404)
+    if not lc.cnpj_valido(cnpj):
+        return erro("CNPJ inválido. Confira os números.")
+    r = lc.consultar_receita(cnpj)
+    if r is None:
+        return jsonify({"consultado": False})
+    if not r["encontrado"]:
+        return erro("CNPJ não encontrado na Receita Federal.")
+    return jsonify({"consultado": True, "razao_social": r["razao_social"], "nome_fantasia": r["nome_fantasia"],
+                    "situacao": r["situacao"], "municipio": r["municipio"], "uf": r["uf"],
+                    "ja_cadastrada": bool(q("SELECT 1 FROM lojas WHERE cnpj = ?", (lc.so_digitos(cnpj),), one=True))})
+
+
+@bp.post("/lojas/cadastro")
+@limitar("cadastro_loja", 8, 3600)
+def cadastrar_loja():
+    from .. import lojas_cadastro as lc
+    from .. import mailer
+    from ..security import cria_otp, gera_token, hash_senha, valida_forca_senha
+    from .auth import EMAIL_RE
+    d = request.get_json(silent=True) or {}
+    if not lc.convite_valido(d.get("convite")):
+        return erro("Este link de cadastro expirou ou foi desativado. Peça um novo à administração do shopping.", 403)
+    lj, rp = d.get("loja") or {}, d.get("responsavel") or {}
+    loja = {"nome": " ".join(str(lj.get("nome") or "").split())[:120], "cnpj": lc.so_digitos(lj.get("cnpj")),
+            "luc": str(lj.get("luc") or "").strip()[:30], "segmento": str(lj.get("segmento") or "").strip()[:60],
+            "telefone": str(lj.get("telefone") or "").strip()[:30]}
+    resp = {"nome": " ".join(str(rp.get("nome") or "").split())[:120], "email": str(rp.get("email") or "").strip().lower(),
+            "celular": str(rp.get("celular") or "").strip()[:30], "cargo": str(rp.get("cargo") or "").strip()[:60]}
+    if len(loja["nome"]) < 2:
+        return erro("Informe o nome da loja.")
+    if not lc.cnpj_valido(loja["cnpj"]):
+        return erro("CNPJ inválido. Confira os números.")
+    if len(resp["nome"].split()) < 2:
+        return erro("Informe o nome completo do responsável.")
+    if not EMAIL_RE.match(resp["email"]):
+        return erro("E-mail do responsável inválido.")
+    msg = valida_forca_senha(rp.get("senha") or "")
+    if msg:
+        return erro(msg)
+    if not d.get("consentimento"):
+        return erro("É preciso aceitar os termos de uso e a política de privacidade.")
+    antigo = q("SELECT * FROM users WHERE email = ?", (resp["email"],), one=True)
+    if antigo:
+        pendente = q("SELECT * FROM cadastros_loja WHERE user_id = ? AND status = 'aguardando_email'", (antigo["id"],), one=True)
+        if not pendente:
+            return erro("Este e-mail já tem acesso ao sistema. Entre com ele ou use outro e-mail.", 409)
+        # recomeço de um cadastro não confirmado
+        if pendente["nova_loja"]:
+            x("DELETE FROM lojas WHERE id = ?", (pendente["loja_id"],))
+        x("DELETE FROM users WHERE id = ?", (antigo["id"],))
+    now = agora()
+    existente = q("SELECT id FROM lojas WHERE cnpj = ?", (loja["cnpj"],), one=True)
+    if existente:
+        lid, nova = existente["id"], 0
+    else:
+        lid = x("""INSERT INTO lojas (nome, segmento, luc, contato, tipo, ativo, cnpj, telefone, email, origem, created_at)
+                   VALUES (?,?,?,?,'loja',0,?,?,?,'autocadastro',?)""",
+                (loja["nome"], loja["segmento"], loja["luc"], resp["nome"], loja["cnpj"], loja["telefone"], resp["email"], now))
+        nova = 1
+    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, ativo, created_at)
+               VALUES (?,?,?,'lojista',?,0,1,0,?)""", (resp["email"], resp["nome"], hash_senha(rp["senha"]), lid, now))
+    sid = x("INSERT INTO cadastros_loja (loja_id, user_id, nova_loja, dados, created_at) VALUES (?,?,?,?,?)",
+            (lid, uid, nova, json.dumps({"loja": loja, "responsavel": resp}, ensure_ascii=False), now))
+    codigo = cria_otp(uid, "verificar")
+    mailer.enviar_codigo(resp["email"], resp["nome"], "verificar", codigo, current_app.config["OTP_TTL_MIN"])
+    return jsonify({"desafio": gera_token({"typ": "cadastro_loja", "sid": sid}, 30), "email": resp["email"]})
+
+
+@bp.post("/lojas/reenviar")
+@limitar("reenviar_loja", 6, 900)
+def reenviar_codigo_loja():
+    from .. import mailer
+    from ..security import cria_otp
+    data = le_token((request.get_json(silent=True) or {}).get("desafio") or "", "cadastro_loja")
+    c = q("SELECT * FROM cadastros_loja WHERE id = ? AND status = 'aguardando_email'", (data["sid"],), one=True) if data else None
+    if not c:
+        return erro("Cadastro expirado. Preencha de novo.", 401)
+    u = q("SELECT * FROM users WHERE id = ?", (c["user_id"],), one=True)
+    mailer.enviar_codigo(u["email"], u["nome"], "verificar", cria_otp(u["id"], "verificar"), current_app.config["OTP_TTL_MIN"])
+    return jsonify({"ok": True})
+
+
+@bp.post("/lojas/confirmar")
+@limitar("confirmar_loja", 20, 900)
+def confirmar_loja():
+    """Confere o código do e-mail, analisa os dados e ativa (ou deixa em análise)."""
+    from .. import lojas_cadastro as lc
+    from .. import mailer
+    from ..security import abre_sessao, auditar, confere_otp, usuario_publico
+    d = request.get_json(silent=True) or {}
+    data = le_token(d.get("desafio") or "", "cadastro_loja")
+    c = q("SELECT * FROM cadastros_loja WHERE id = ? AND status = 'aguardando_email'", (data["sid"],), one=True) if data else None
+    if not c:
+        return erro("Cadastro expirado. Preencha de novo.", 401)
+    ok, msg = confere_otp(c["user_id"], "verificar", d.get("codigo"))
+    if not ok:
+        return erro(msg)
+    dados = json.loads(c["dados"])
+    x("UPDATE users SET email_verificado = 1 WHERE id = ?", (c["user_id"],))
+    analise = lc.analisar(dados["loja"], ignorar_loja_id=c["loja_id"] if c["nova_loja"] else None)
+    aprovado = analise["aprovado"] and c["nova_loja"]
+    x("UPDATE cadastros_loja SET analise = ?, status = ? WHERE id = ?",
+      (json.dumps(analise, ensure_ascii=False), "aprovado_auto" if aprovado else "pendente", c["id"]))
+    rec = analise.get("receita") or {}
+    if c["nova_loja"] and rec.get("encontrado"):
+        x("UPDATE lojas SET razao_social = ? WHERE id = ?", (rec.get("razao_social", ""), c["loja_id"]))
+    url = current_app.config["PUBLIC_URL"]
+    admins = q("SELECT email FROM users WHERE role = 'admin' AND ativo = 1")
+    mailer.enviar_lote([mailer.montar_loja_admin(a["email"], dados["loja"]["nome"], f"{dados['responsavel']['nome']} ({dados['responsavel']['email']})",
+                                                 aprovado, analise["itens"], f"{url}/admin/lojas") for a in admins])
+    g.user = q("SELECT * FROM users WHERE id = ?", (c["user_id"],), one=True)
+    auditar("autocadastro_loja", f"loja:{c['loja_id']}", "aprovado automaticamente" if aprovado else "aguardando análise")
+    if not aprovado:
+        return jsonify({"pendente": True, "mensagem": "Recebemos seu cadastro. A administração do shopping vai conferir os dados "
+                        "e você recebe um e-mail assim que for aprovado."})
+    x("UPDATE lojas SET ativo = 1 WHERE id = ?", (c["loja_id"],))
+    x("UPDATE users SET ativo = 1, ultimo_login = ? WHERE id = ?", (agora(), c["user_id"]))
+    user = q("SELECT * FROM users WHERE id = ?", (c["user_id"],), one=True)
+    return abre_sessao(jsonify({"pendente": False, "usuario": usuario_publico(user)}), user)

@@ -52,7 +52,7 @@ export function CodigoOTP({ valor, onChange, onCompleto }) {
   )
 }
 
-function EtapaCodigo({ desafio, setDesafio, onSucesso, onVoltar, extra, textoBotao = 'Confirmar código' }) {
+function EtapaCodigo({ desafio, setDesafio, onSucesso, onVoltar, extra, textoBotao = 'Confirmar código', urlReenviar = '/auth/reenviar' }) {
   const [codigo, setCodigo] = useState('')
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -66,7 +66,7 @@ function EtapaCodigo({ desafio, setDesafio, onSucesso, onVoltar, extra, textoBot
   }
   const reenviar = async () => {
     setErro('')
-    try { const r = await api.post('/auth/reenviar', { desafio: desafio.desafio }); setDesafio(r); setEspera(60) }
+    try { const r = await api.post(urlReenviar, { desafio: desafio.desafio }); if (r.desafio) setDesafio(r); setEspera(60) }
     catch (e) { setErro(e.message) }
   }
   return (
@@ -233,6 +233,103 @@ export function TrocarSenhaObrigatoria() {
         <button className="btn bloco lg">Salvar e continuar</button>
         <button type="button" className="btn ghost" onClick={sair}>Sair</button>
       </form>
+    </Moldura>
+  )
+}
+
+
+// ====================================================================== cadastro de loja pelo link de convite
+const mascaraCnpj = (v) => {
+  const d = v.replace(/\D/g, '').slice(0, 14)
+  return d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2')
+}
+
+export function CadastroLoja() {
+  const { query } = useRota()
+  const { setUsuario } = useAuth()
+  const convite = query.get('c') || ''
+  const [info, setInfo] = useState(null)
+  const [erroLink, setErroLink] = useState('')
+  const [loja, setLoja] = useState({ nome: '', cnpj: '', luc: '', segmento: '', telefone: '' })
+  const [resp, setResp] = useState({ nome: '', email: '', celular: '', cargo: '', senha: '', senha2: '' })
+  const [receita, setReceita] = useState(null)
+  const [consentimento, setConsentimento] = useState(false)
+  const [desafio, setDesafio] = useState(null)
+  const [pendente, setPendente] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  useEffect(() => { api.get(`/publico/convite-loja/${encodeURIComponent(convite)}`).then(setInfo).catch((e) => setErroLink(e.message)) }, [convite])
+  const L = (k) => (e) => setLoja({ ...loja, [k]: k === 'cnpj' ? mascaraCnpj(e.target.value) : e.target.value })
+  const R = (k) => (e) => setResp({ ...resp, [k]: e.target.value })
+
+  const consultarCnpj = async () => {
+    const d = loja.cnpj.replace(/\D/g, '')
+    if (d.length !== 14) return
+    setReceita({ carregando: true })
+    try {
+      const r = await api.get(`/publico/convite-loja/${encodeURIComponent(convite)}/cnpj/${d}`)
+      setReceita(r)
+      if (r.consultado && !loja.nome) setLoja((l) => ({ ...l, nome: r.nome_fantasia ? r.nome_fantasia.replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase()) : l.nome }))
+    } catch (e) { setReceita({ erro: e.message }) }
+  }
+  const enviar = async (e) => {
+    e.preventDefault(); setErro('')
+    if (resp.senha !== resp.senha2) return setErro('As senhas não conferem.')
+    setOcupado(true)
+    try {
+      const r = await api.post('/publico/lojas/cadastro', { convite, consentimento, loja, responsavel: resp })
+      setDesafio({ ...r, email_mascarado: r.email })
+    } catch (ex) { setErro(ex.message) } finally { setOcupado(false) }
+  }
+  const confirmar = async (codigo) => {
+    const r = await api.post('/publico/lojas/confirmar', { desafio: desafio.desafio, codigo })
+    if (r.pendente) { setPendente(r.mensagem); return }
+    setUsuario(r.usuario); navegar('/painel', { replace: true })
+  }
+
+  return (
+    <Moldura titulo="Divulgue as vagas da sua loja." texto="Cadastre a loja no Banco de Talentos do Shopping Carpina, publique vagas e veja os currículos que combinam com cada uma.">
+      {erroLink ? <div><h1 style={{ fontSize: '1.7rem' }}>Link indisponível</h1><Alerta>{erroLink}</Alerta></div>
+        : !info ? <p className="muted">Carregando…</p>
+        : pendente ? <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <h1 style={{ fontSize: '1.9rem', margin: 0 }}>Cadastro recebido</h1>
+            <Alerta tipo="ok">{pendente}</Alerta>
+            <Link to="/" className="btn sec">Voltar ao início</Link></div>
+        : desafio ? <EtapaCodigo desafio={desafio} setDesafio={setDesafio} onVoltar={() => setDesafio(null)} textoBotao="Confirmar e concluir"
+            urlReenviar="/publico/lojas/reenviar" onSucesso={confirmar} />
+        : (
+        <form onSubmit={enviar} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div><h1 style={{ fontSize: '1.9rem', margin: 0 }}>Cadastro da loja</h1>
+            <p className="muted" style={{ margin: '4px 0 0' }}>Leva 2 minutos. Conferimos o CNPJ automaticamente.</p></div>
+          <fieldset className="grupo-form"><legend>Loja</legend>
+            <Campo label="CNPJ" ajuda={receita?.carregando ? 'Consultando a Receita…' : receita?.erro || (receita?.consultado
+              ? `${receita.razao_social} · ${receita.situacao.toLowerCase()} · ${receita.municipio}/${receita.uf}${receita.ja_cadastrada ? ' · já cadastrada: seu acesso será liberado pelo admin' : ''}` : '')}>
+              <input className="input" required inputMode="numeric" placeholder="00.000.000/0000-00" value={loja.cnpj} onChange={L('cnpj')} onBlur={consultarCnpj} /></Campo>
+            <Campo label="Nome da loja (como aparece no shopping)"><input className="input" required value={loja.nome} onChange={L('nome')} /></Campo>
+            <div className="grid-2">
+              <Campo label="Segmento"><select className="input" required value={loja.segmento} onChange={L('segmento')}><option value="">Escolha…</option>{info.segmentos.map((s) => <option key={s}>{s}</option>)}</select></Campo>
+              <Campo label="Número da loja / LUC (opcional)"><input className="input" value={loja.luc} onChange={L('luc')} /></Campo>
+            </div>
+            <Campo label="Telefone da loja (opcional)"><input className="input" inputMode="tel" value={loja.telefone} onChange={L('telefone')} /></Campo>
+          </fieldset>
+          <fieldset className="grupo-form"><legend>Responsável pelo acesso</legend>
+            <Campo label="Nome completo"><input className="input" required autoComplete="name" value={resp.nome} onChange={R('nome')} /></Campo>
+            <div className="grid-2">
+              <Campo label="E-mail"><input className="input" type="email" required autoComplete="email" value={resp.email} onChange={R('email')} /></Campo>
+              <Campo label="Celular"><input className="input" inputMode="tel" required value={resp.celular} onChange={R('celular')} /></Campo>
+            </div>
+            <Campo label="Cargo (opcional)"><input className="input" placeholder="Gerente, proprietário(a)…" value={resp.cargo} onChange={R('cargo')} /></Campo>
+            <div className="grid-2">
+              <Campo label="Senha" ajuda="Mínimo 8 caracteres, letras e números."><input className="input" type="password" required autoComplete="new-password" value={resp.senha} onChange={R('senha')} /></Campo>
+              <Campo label="Confirmar senha"><input className="input" type="password" required autoComplete="new-password" value={resp.senha2} onChange={R('senha2')} /></Campo>
+            </div>
+          </fieldset>
+          <label className="check"><input type="checkbox" checked={consentimento} onChange={(e) => setConsentimento(e.target.checked)} />
+            <span>Uso os currículos só para recrutar para esta loja e sigo a <a href="/privacidade" target="_blank" rel="noreferrer">política de privacidade</a> (LGPD). Todo acesso a perfis fica registrado.</span></label>
+          <Alerta>{erro}</Alerta>
+          <button className="btn bloco lg" disabled={ocupado || !consentimento}>{ocupado ? 'Enviando…' : 'Cadastrar e receber código'}</button>
+          <p className="small muted" style={{ margin: 0 }}>Enviaremos um código para o e-mail do responsável. Se os dados conferirem com a Receita, o acesso é liberado na hora; senão, a administração do shopping confere antes.</p>
+        </form>)}
     </Moldura>
   )
 }

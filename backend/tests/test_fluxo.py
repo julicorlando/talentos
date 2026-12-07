@@ -1159,3 +1159,103 @@ def test_painel_pendencias(app):
     d = adm.get("/api/admin/painel").json
     assert d["pessoas_banco"] == 1 and d["importados"] == 1 and d["entrevistas_7d"] == 0
     assert any(p["tipo"] == "lgpd" and p["link"] == "/admin/lgpd" for p in d["pendencias"])
+
+
+def test_autocadastro_loja(app):
+    """Link de convite → cadastro → código do e-mail → análise (aprovado na hora ou em análise) → admin decide."""
+    adm = _admin(app)
+    receita = {"11222333000181": {"encontrado": True, "razao_social": "MODA VIVA COMERCIO LTDA", "nome_fantasia": "MODA VIVA",
+                                  "situacao": "ATIVA", "municipio": "CARPINA", "uf": "PE", "atividade": "Vestuário"},
+               "45723174000110": {"encontrado": True, "razao_social": "OUTRA EMPRESA LTDA", "nome_fantasia": "",
+                                  "situacao": "BAIXADA", "municipio": "RECIFE", "uf": "PE", "atividade": ""}}
+    app.config["RECEITA_FALSA"] = lambda c: receita.get(c, {"encontrado": False})
+    pub = app.test_client()
+    assert pub.get("/api/publico/convite-loja/qualquer").status_code == 404
+    link = adm.post("/api/admin/convite-loja", headers=H, json={"dias": 30}).json
+    token = link["url"].split("c=")[1]
+    assert pub.get(f"/api/publico/convite-loja/{token}").json["ok"]
+    assert pub.get(f"/api/publico/convite-loja/{token}/cnpj/11222333000182").status_code == 400  # dígito errado
+    assert pub.get(f"/api/publico/convite-loja/{token}/cnpj/11.222.333/0001-81").json["nome_fantasia"] == "MODA VIVA"
+
+    def cadastra(cliente, cnpj, nome_loja, email):
+        r = cliente.post("/api/publico/lojas/cadastro", headers=H, json={
+            "convite": token, "consentimento": True,
+            "loja": {"nome": nome_loja, "cnpj": cnpj, "luc": "L1-23", "segmento": "Moda e acessórios", "telefone": "81 3621-0000"},
+            "responsavel": {"nome": "Paula Gerente", "email": email, "celular": "81 99999-0000", "senha": "Senha!2026"}})
+        assert r.status_code == 200, r.json
+        cod = re.search(r"\b(\d{6})\b", [m for m in app.extensions["outbox"] if m["para"] == email][-1]["texto"]).group(1)
+        return cliente.post("/api/publico/lojas/confirmar", headers=H, json={"desafio": r.json["desafio"], "codigo": cod})
+
+    # 1) tudo confere: aprovado na hora e já entra logado
+    lojista = app.test_client()
+    r = cadastra(lojista, "11222333000181", "Moda Viva", "paula@modaviva.com")
+    assert r.status_code == 200 and r.json["pendente"] is False and r.json["usuario"]["role"] == "lojista"
+    assert any("Nova loja cadastrada" in m["assunto"] for m in app.extensions["outbox"])
+    # 2) dados não conferem: fica em análise e não consegue entrar
+    r = cadastra(app.test_client(), "45723174000110", "Loja Teste", "ze@teste.com")
+    assert r.json["pendente"] is True
+    r = app.test_client().post("/api/auth/login", headers=H, json={"email": "ze@teste.com", "senha": "Senha!2026"})
+    assert r.status_code == 403 and "em análise" in r.json["erro"]
+    cads = adm.get("/api/admin/cadastros-loja").json
+    pend = next(c for c in cads if c["status"] == "pendente")
+    assert any(i["ok"] is False for i in pend["analise"]["itens"])
+    assert adm.post(f"/api/admin/cadastros-loja/{pend['id']}/aprovar", headers=H).json["status"] == "aprovado"
+    assert any("Cadastro aprovado" in m["assunto"] and m["para"] == "ze@teste.com" for m in app.extensions["outbox"])
+    assert app.test_client().post("/api/auth/login", headers=H, json={"email": "ze@teste.com", "senha": "Senha!2026"}).status_code == 200
+    # 3) mesmo CNPJ de loja existente: vincula, mas sempre passa pelo admin
+    r = cadastra(app.test_client(), "11222333000181", "Moda Viva", "caixa@modaviva.com")
+    assert r.json["pendente"] is True
+    # inativar a loja tira o acesso dos usuários e pausa as vagas
+    lojas = {l["nome"]: l for l in adm.get("/api/admin/lojas").json}
+    mv = lojas["Moda Viva"]
+    assert mv["cnpj"] == "11222333000181" and mv["origem"] == "autocadastro" and mv["em_analise"] == 1
+    v = lojista.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Vendedor(a)"}).json
+    assert v["status"] == "aberta"
+    adm.put(f"/api/admin/lojas/{mv['id']}", headers=H, json={"ativo": False})
+    assert lojista.get("/api/recrutamento/vagas").status_code == 401
+    assert next(x for x in adm.get("/api/recrutamento/vagas").json if x["id"] == v["id"])["status"] == "pausada"
+    # link desativado
+    adm.delete("/api/admin/convite-loja", headers=H)
+    assert pub.get(f"/api/publico/convite-loja/{token}").status_code == 404
+
+
+def test_sugestoes_do_banco(app):
+    adm = _admin(app)
+    areas = {x["nome"]: x["id"] for x in adm.get("/api/publico/opcoes").json["areas"]}
+    with app.app_context():
+        from app.db import get_db, agora
+        db = get_db()
+        lid = db.execute("INSERT INTO lojas (nome, created_at) VALUES ('Sabor da Mata', ?)", (agora(),)).lastrowid
+        db.commit()
+    r = adm.post("/api/admin/usuarios", headers=H, json={"nome": "Lu Lojista", "email": "lu@sabor.com", "role": "lojista",
+                                                         "loja_id": lid, "pode_publicar": True})
+    with app.app_context():
+        from app.db import get_db
+        get_db().execute("UPDATE users SET trocar_senha = 0 WHERE email = 'lu@sabor.com'")
+        get_db().commit()
+    loj = app.test_client()
+    entrar(app, loj, "lu@sabor.com", r.json["senha_provisoria"])
+    # banco: caixa (área declarada), cozinha (área só no PDF) e alguém de outra área
+    _candidato(app, "caixa@ex.com", "Carla Caixa", [areas["Caixa / Operador(a)"]])
+    _candidato(app, "ti@ex.com", "Tiago Tech", [areas["Tecnologia"]])
+    imp = _importa(adm, CV)  # o currículo de teste fala de caixa
+    v = loj.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Operador(a) de caixa", "area_id": areas["Caixa / Operador(a)"]}).json
+    assert v["sugestoes"] >= 1
+    s = loj.get(f"/api/recrutamento/vagas/{v['id']}/sugestoes").json
+    nomes = [i["nome"] for i in s["itens"]]
+    assert "Carla Caixa" in nomes and "Tiago Tech" not in nomes
+    # lojista sem 'ver banco' abre o perfil sugerido, mas não o de outra área
+    carla = next(i for i in s["itens"] if i["nome"] == "Carla Caixa")
+    tiago_id = adm.get("/api/recrutamento/banco?q=Tiago&somente_banco=0").json["itens"][0]["id"]
+    assert loj.get(f"/api/recrutamento/candidatos/{carla['id']}").status_code == 200
+    assert loj.get(f"/api/recrutamento/candidatos/{tiago_id}").status_code == 404
+    # convidar (e-mail) e adicionar à vaga
+    assert loj.post(f"/api/recrutamento/vagas/{v['id']}/sugestoes/{carla['id']}/convidar", headers=H).json["ok"]
+    assert any("Convite para a vaga" in m["assunto"] and m["para"] == "caixa@ex.com" for m in app.extensions["outbox"])
+    assert loj.post(f"/api/recrutamento/vagas/{v['id']}/sugestoes/{carla['id']}/convidar", headers=H).status_code == 400
+    assert loj.post(f"/api/recrutamento/vagas/{v['id']}/sugestoes/{carla['id']}/adicionar", headers=H).json["ok"]
+    assert carla["id"] not in [i["id"] for i in loj.get(f"/api/recrutamento/vagas/{v['id']}/sugestoes").json["itens"]]
+    assert loj.post(f"/api/recrutamento/vagas/{v['id']}/sugestoes/{tiago_id}/adicionar", headers=H).status_code == 404
+    # vaga sem área: sem sugestões
+    v2 = loj.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Ajudante"}).json
+    assert loj.get(f"/api/recrutamento/vagas/{v2['id']}/sugestoes").json == {"tem_area": False, "area": None, "itens": []}

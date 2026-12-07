@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ICONES, Icone, Painel } from '../../components/Layout'
 import { Alerta, Campo, Carregando, Chips, Confirmar, Modal, Progresso, Vazio, useAtraso, useDados, useToast } from '../../components/ui'
-import { api, dataHoraBR, qs } from '../../lib/api'
+import { api, dataBR, dataHoraBR, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Link, casar, navegar, useRota } from '../../lib/router'
 import { TrocarSenha } from '../candidato/Candidato'
@@ -111,12 +111,16 @@ function Lojas() {
       <div className="cabecalho"><h1>Lojas e setores internos</h1><span className="spacer" />
         <button className="btn sec" onClick={() => setEd({ nome: '', segmento: 'Setor interno', luc: '', contato: '', ativo: true, tipo: 'setor' })}>+ Novo setor</button>
         <button className="btn" onClick={() => setEd({ nome: '', segmento: '', luc: '', contato: '', ativo: true, tipo: 'loja' })}>+ Nova loja</button></div>
+      <LinkCadastroLojas />
+      <CadastrosLoja onMudou={recarregar} />
       {dados.length === 0 ? <Vazio>Cadastre as lojas do shopping para vincular vagas e lojistas.</Vazio> : (
         <div className="cartao tabela-wrap"><table className="tabela">
           <thead><tr><th>Nome</th><th>Tipo</th><th>Segmento</th><th>LUC</th><th>Vagas abertas</th><th>Usuários</th><th /></tr></thead>
           <tbody>{dados.map((l) => (
             <tr key={l.id} style={{ opacity: l.ativo ? 1 : .5 }}>
-              <td><b>{l.nome}</b>{!l.ativo && <span className="tag" style={{ marginLeft: 6 }}>inativa</span>}<div className="small muted">{l.contato}</div></td>
+              <td><b>{l.nome}</b>{l.em_analise > 0 ? <span className="tag laranja" style={{ marginLeft: 6 }}>em análise</span> : !l.ativo && <span className="tag" style={{ marginLeft: 6 }}>inativa</span>}
+                {l.origem === 'autocadastro' && <span className="tag" style={{ marginLeft: 6 }} title="Cadastrada pela própria loja pelo link">pelo link</span>}
+                <div className="small muted">{[l.contato, l.cnpj && l.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')].filter(Boolean).join(' · ')}</div></td>
               <td><span className={'tag ' + (l.tipo === 'setor' ? 'navy' : 'teal')}>{l.tipo === 'setor' ? 'Setor interno' : 'Loja'}</span></td>
               <td>{l.segmento}</td><td>{l.luc}</td><td>{l.vagas_abertas}</td><td>{l.usuarios}</td>
               <td className="row" style={{ justifyContent: 'flex-end' }}>
@@ -132,7 +136,14 @@ function Lojas() {
           <Campo label="LUC / piso"><input className="input" value={ed.luc || ''} onChange={(e) => setEd({ ...ed, luc: e.target.value })} /></Campo>
         </div>
         <Campo label="Contato (responsável, telefone)"><input className="input" value={ed.contato || ''} onChange={(e) => setEd({ ...ed, contato: e.target.value })} /></Campo>
-        {ed.id && <label className="check"><input type="checkbox" checked={ed.ativo} onChange={(e) => setEd({ ...ed, ativo: e.target.checked })} />Loja ativa</label>}
+        {ed.tipo !== 'setor' && <div className="grid-2">
+          <Campo label="CNPJ"><input className="input" inputMode="numeric" value={ed.cnpj || ''} onChange={(e) => setEd({ ...ed, cnpj: e.target.value })} /></Campo>
+          <Campo label="Razão social"><input className="input" value={ed.razao_social || ''} onChange={(e) => setEd({ ...ed, razao_social: e.target.value })} /></Campo>
+          <Campo label="Telefone"><input className="input" value={ed.telefone || ''} onChange={(e) => setEd({ ...ed, telefone: e.target.value })} /></Campo>
+          <Campo label="E-mail"><input className="input" type="email" value={ed.email || ''} onChange={(e) => setEd({ ...ed, email: e.target.value })} /></Campo>
+        </div>}
+        {ed.id && <label className="check"><input type="checkbox" checked={ed.ativo} onChange={(e) => setEd({ ...ed, ativo: e.target.checked })} />
+          <span>{ed.tipo === 'setor' ? 'Setor ativo' : 'Loja ativa'}{!ed.ativo && <span className="small muted"> — inativa: os usuários dela perdem o acesso e as vagas abertas são pausadas</span>}</span></label>}
         <Alerta>{erro}</Alerta>
       </Modal>}
       {del && <Confirmar titulo="Excluir loja" perigo botao="Excluir" onFechar={() => setDel(null)}
@@ -747,5 +758,88 @@ function Divulgacao() {
               <td>{u.ok ? <span className="tag verde">aceito</span> : <span className="tag laranja" title={u.resposta}>falhou</span>}</td></tr>)}</tbody></table>}
       </div>
     </>
+  )
+}
+
+
+// ------------------------------------------------------------------ link de cadastro para lojas
+function LinkCadastroLojas() {
+  const toast = useToast()
+  const { dados, carregando, setDados } = useDados(() => api.get('/admin/convite-loja'))
+  const [dias, setDias] = useState(30)
+  const [ocupado, setOcupado] = useState(false)
+  if (carregando || !dados) return null
+  const c = dados.convite
+  const ativo = c?.valido
+  const msg = `Olá! A sua loja já pode publicar vagas no Banco de Talentos do Shopping Carpina. Faça o cadastro por este link: ${dados.url}`
+  return (
+    <div className="cartao link-lojas">
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-verde)' }} /><h2>Link de cadastro para lojistas</h2></div>
+      <p className="muted" style={{ marginTop: 0 }}>Envie o link às lojas. Cada uma cadastra os dados e o responsável; o sistema confere o CNPJ na Receita e libera na hora quando tudo confere. Nos outros casos, o cadastro aparece abaixo para você aprovar.</p>
+      {ativo ? <>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input className="input" readOnly value={dados.url} onFocus={(e) => e.target.select()} aria-label="Link de cadastro" />
+          <button className="btn sec" onClick={() => { navigator.clipboard?.writeText(dados.url); toast('Link copiado.') }}>Copiar</button>
+        </div>
+        <div className="row" style={{ marginTop: 10 }}>
+          <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer">Enviar pelo WhatsApp</a>
+          <span className="small muted">Válido até {dataBR(c.expira_em)}.</span><span className="spacer" />
+          <button className="btn ghost sm" disabled={ocupado} onClick={async () => { setOcupado(true); try { setDados(await api.del('/admin/convite-loja')); toast('Link desativado.') } finally { setOcupado(false) } }}>Desativar link</button>
+        </div>
+        <p className="small muted" style={{ marginBottom: 0 }}>Gerar um link novo desativa o anterior.</p>
+      </> : <div className="row">
+        {c && !c.valido && <span className="small muted">O último link expirou.</span>}
+        <select className="input" style={{ width: 'auto' }} value={dias} onChange={(e) => setDias(Number(e.target.value))} aria-label="Validade do link">
+          {[7, 15, 30, 60, 90].map((d) => <option key={d} value={d}>Válido por {d} dias</option>)}</select>
+        <button className="btn" disabled={ocupado} onClick={async () => { setOcupado(true); try { setDados(await api.post('/admin/convite-loja', { dias })); toast('Link gerado.') } finally { setOcupado(false) } }}>Gerar link</button>
+      </div>}
+    </div>
+  )
+}
+
+const STATUS_CAD = { pendente: ['Aguardando análise', 'laranja'], aprovado_auto: ['Aprovado automaticamente', 'verde'], aprovado: ['Aprovado', 'verde'], reprovado: ['Reprovado', ''] }
+
+function CadastrosLoja({ onMudou }) {
+  const toast = useToast()
+  const { dados, recarregar } = useDados(() => api.get('/admin/cadastros-loja'))
+  const [reprovar, setReprovar] = useState(null)
+  const [motivo, setMotivo] = useState('')
+  const [todos, setTodos] = useState(false)
+  if (!dados || dados.length === 0) return null
+  const pend = dados.filter((c) => c.status === 'pendente')
+  const lista = todos ? dados : pend.length ? pend : dados.slice(0, 3)
+  const decidir = async (c, acao, m = '') => {
+    try { await api.post(`/admin/cadastros-loja/${c.id}/${acao}`, { motivo: m }); toast(acao === 'aprovar' ? 'Cadastro aprovado. O responsável foi avisado por e-mail.' : 'Cadastro reprovado.'); recarregar(); onMudou() }
+    catch (e) { toast(e.message, 'erro') }
+  }
+  return (
+    <div className="cartao">
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Cadastros pelo link {pend.length > 0 && <span className="tag laranja">{pend.length} para analisar</span>}</h2>
+        <span className="spacer" />{dados.length > lista.length || todos ? <button className="link-btn" onClick={() => setTodos(!todos)}>{todos ? 'Só os pendentes' : `Ver todos (${dados.length})`}</button> : null}</div>
+      {lista.map((c) => {
+        const [rot, cor] = STATUS_CAD[c.status] || [c.status, '']
+        return (
+          <div key={c.id} className="cadastro-loja">
+            <div className="row" style={{ alignItems: 'flex-start' }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <b>{c.dados.loja.nome}</b> <span className={'tag ' + cor}>{rot}</span>
+                <div className="small muted">CNPJ {c.dados.loja.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')} · {c.dados.loja.segmento}{c.dados.loja.luc ? ` · LUC ${c.dados.loja.luc}` : ''}</div>
+                <div className="small">{c.dados.responsavel.nome} · {c.dados.responsavel.email} · {c.dados.responsavel.celular}{c.dados.responsavel.cargo ? ` · ${c.dados.responsavel.cargo}` : ''}</div>
+                <div className="small muted">{dataHoraBR(c.created_at)}{c.decidido_nome ? ` · decidido por ${c.decidido_nome}` : ''}{c.motivo ? ` · ${c.motivo}` : ''}</div>
+              </div>
+              {c.status === 'pendente' && <div className="row"><button className="btn sm" onClick={() => decidir(c, 'aprovar')}>Aprovar</button>
+                <button className="btn ghost sm" onClick={() => { setReprovar(c); setMotivo('') }}>Reprovar</button></div>}
+              {(c.status === 'aprovado_auto' || c.status === 'aprovado') && <button className="btn ghost sm" onClick={() => { setReprovar(c); setMotivo('') }}>Revogar acesso</button>}
+            </div>
+            {c.analise && <ul className="analise-lista">{c.analise.itens.map((i, n) => <li key={n} className={i.ok === true ? 'ok' : i.ok === false ? 'ruim' : 'duvida'}>{i.texto}</li>)}</ul>}
+          </div>)
+      })}
+      {reprovar && <Modal titulo={`Reprovar — ${reprovar.dados.loja.nome}`} onFechar={() => setReprovar(null)} largura={520} rodape={<>
+        <button className="btn sec" onClick={() => setReprovar(null)}>Cancelar</button>
+        <button className="btn perigo" onClick={() => { decidir(reprovar, 'reprovar', motivo); setReprovar(null) }}>Reprovar e avisar</button></>}>
+        <Campo label="Motivo (vai no e-mail ao responsável)"><textarea className="input" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: o CNPJ informado não é de uma loja do shopping." /></Campo>
+        <p className="small muted">O usuário perde o acesso. Se a loja foi criada por este cadastro e não tem outros usuários, ela é inativada e as vagas são pausadas.</p>
+      </Modal>}
+    </div>
   )
 }

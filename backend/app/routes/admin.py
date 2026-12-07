@@ -97,7 +97,8 @@ def _pendencias():
 @requer("admin", "lojista", "interno")
 def lojas():
     rows = q("""SELECT l.*, (SELECT COUNT(*) FROM vagas v WHERE v.loja_id = l.id AND v.status = 'aberta') AS vagas_abertas,
-                (SELECT COUNT(*) FROM users u WHERE u.loja_id = l.id AND u.role IN ('lojista','interno')) AS usuarios
+                (SELECT COUNT(*) FROM users u WHERE u.loja_id = l.id AND u.role IN ('lojista','interno')) AS usuarios,
+                (SELECT COUNT(*) FROM cadastros_loja c WHERE c.loja_id = l.id AND c.status = 'pendente') AS em_analise
                 FROM lojas l ORDER BY l.tipo DESC, l.nome""")
     if g.user["role"] != "admin":
         rows = [r for r in rows if r["id"] == g.user["loja_id"]]
@@ -127,16 +128,34 @@ def editar_loja(lid):
     atual = q("SELECT * FROM lojas WHERE id = ?", (lid,), one=True)
     if not atual:
         return erro("Loja não encontrada.", 404)
-    for k in ("nome", "segmento", "luc", "contato"):
+    from .. import lojas_cadastro as lc
+    era_ativa = atual["ativo"]
+    for k in ("nome", "segmento", "luc", "contato", "razao_social", "telefone", "email"):
         if k in d:
             atual[k] = str(d[k] or "").strip()
+    if "cnpj" in d:
+        cnpj = lc.so_digitos(d["cnpj"])
+        if cnpj and not lc.cnpj_valido(cnpj):
+            return erro("CNPJ inválido.")
+        if cnpj and q("SELECT 1 FROM lojas WHERE cnpj = ? AND id != ?", (cnpj, lid), one=True):
+            return erro("Outra loja já usa este CNPJ.")
+        atual["cnpj"] = cnpj or None
     if "ativo" in d:
         atual["ativo"] = 1 if d["ativo"] else 0
     if d.get("tipo") in ("loja", "setor"):
         atual["tipo"] = d["tipo"]
-    x("UPDATE lojas SET nome = ?, segmento = ?, luc = ?, contato = ?, ativo = ?, tipo = ? WHERE id = ?",
-      (atual["nome"], atual["segmento"], atual["luc"], atual["contato"], atual["ativo"], atual["tipo"], lid))
-    auditar("loja_editada", f"loja:{lid}", atual["nome"])
+    x("""UPDATE lojas SET nome = ?, segmento = ?, luc = ?, contato = ?, ativo = ?, tipo = ?, cnpj = ?, razao_social = ?,
+         telefone = ?, email = ? WHERE id = ?""",
+      (atual["nome"], atual["segmento"], atual["luc"], atual["contato"], atual["ativo"], atual["tipo"], atual.get("cnpj"),
+       atual.get("razao_social") or "", atual.get("telefone") or "", atual.get("email") or "", lid))
+    if era_ativa and not atual["ativo"]:
+        # inativar a loja: usuários dela perdem o acesso e as vagas abertas saem do ar
+        x("UPDATE users SET ativo = 0, token_version = token_version + 1 WHERE loja_id = ? AND role IN ('lojista','interno')", (lid,))
+        x("UPDATE vagas SET status = 'pausada', updated_at = ? WHERE loja_id = ? AND status = 'aberta'", (agora(), lid))
+    elif not era_ativa and atual["ativo"]:
+        x("""UPDATE users SET ativo = 1 WHERE loja_id = ? AND role IN ('lojista','interno') AND email_verificado = 1
+             AND id NOT IN (SELECT user_id FROM cadastros_loja WHERE status IN ('pendente','reprovado','aguardando_email'))""", (lid,))
+    auditar("loja_editada", f"loja:{lid}", atual["nome"] + ("" if atual["ativo"] else " (inativa)"))
     return jsonify(atual)
 
 
@@ -146,6 +165,78 @@ def excluir_loja(lid):
     x("DELETE FROM lojas WHERE id = ?", (lid,))
     auditar("loja_excluida", f"loja:{lid}")
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ autocadastro de lojas
+@bp.get("/convite-loja")
+@requer("admin")
+def ver_convite_loja():
+    from .. import lojas_cadastro as lc
+    c = lc.convite_atual()
+    return jsonify({"convite": c, "url": f"{current_app.config['PUBLIC_URL']}/cadastro-loja?c={c['token']}" if c else None})
+
+
+@bp.post("/convite-loja")
+@requer("admin")
+def gerar_convite_loja():
+    from .. import lojas_cadastro as lc
+    dias = (request.get_json(silent=True) or {}).get("dias", 30)
+    dias = dias if dias in (7, 15, 30, 60, 90) else 30
+    c = lc.gerar_convite(dias)
+    auditar("gerou_link_lojas", "lojas", f"válido por {dias} dias")
+    return jsonify({"convite": c, "url": f"{current_app.config['PUBLIC_URL']}/cadastro-loja?c={c['token']}"})
+
+
+@bp.delete("/convite-loja")
+@requer("admin")
+def desativar_convite_loja():
+    from .. import lojas_cadastro as lc
+    lc.desativar_convite()
+    auditar("desativou_link_lojas", "lojas")
+    return jsonify({"convite": None, "url": None})
+
+
+@bp.get("/cadastros-loja")
+@requer("admin")
+def cadastros_loja():
+    import json
+    rows = q("""SELECT c.*, l.nome AS loja_nome, u.nome AS user_nome, u.email AS user_email, d.nome AS decidido_nome
+                FROM cadastros_loja c LEFT JOIN lojas l ON l.id = c.loja_id LEFT JOIN users u ON u.id = c.user_id
+                LEFT JOIN users d ON d.id = c.decidido_por WHERE c.status != 'aguardando_email' ORDER BY c.id DESC LIMIT 100""")
+    for r in rows:
+        r["dados"] = json.loads(r["dados"])
+        r["analise"] = json.loads(r["analise"]) if r["analise"] else None
+    return jsonify(rows)
+
+
+@bp.post("/cadastros-loja/<int:cid>/<acao>")
+@requer("admin")
+def decidir_cadastro_loja(cid, acao):
+    c = q("SELECT * FROM cadastros_loja WHERE id = ?", (cid,), one=True)
+    if not c or acao not in ("aprovar", "reprovar"):
+        return erro("Cadastro não encontrado.", 404)
+    if c["status"] not in ("pendente", "aprovado_auto", "aprovado"):
+        return erro("Este cadastro já foi decidido.")
+    u = q("SELECT * FROM users WHERE id = ?", (c["user_id"],), one=True)
+    loja = q("SELECT * FROM lojas WHERE id = ?", (c["loja_id"],), one=True)
+    motivo = str((request.get_json(silent=True) or {}).get("motivo") or "").strip()[:500]
+    if acao == "aprovar":
+        x("UPDATE lojas SET ativo = 1 WHERE id = ?", (c["loja_id"],))
+        x("UPDATE users SET ativo = 1 WHERE id = ?", (c["user_id"],))
+        status = "aprovado"
+    else:
+        x("UPDATE users SET ativo = 0, token_version = token_version + 1 WHERE id = ?", (c["user_id"],))
+        outros = q("SELECT COUNT(*) n FROM users WHERE loja_id = ? AND id != ? AND ativo = 1", (c["loja_id"], c["user_id"]), one=True)["n"]
+        if c["nova_loja"] and not outros:
+            x("UPDATE lojas SET ativo = 0 WHERE id = ?", (c["loja_id"],))
+            x("UPDATE vagas SET status = 'pausada' WHERE loja_id = ? AND status = 'aberta'", (c["loja_id"],))
+        status = "reprovado"
+    x("UPDATE cadastros_loja SET status = ?, motivo = ?, decidido_por = ?, decidido_em = ? WHERE id = ?",
+      (status, motivo, g.user["id"], agora(), cid))
+    if u and (c["status"] == "pendente" or acao == "reprovar"):
+        mailer.enviar_lote([mailer.montar_loja_decisao(u["email"], u["nome"], loja["nome"] if loja else "", acao == "aprovar", motivo)])
+    auditar(f"cadastro_loja_{status}", f"loja:{c['loja_id']}", motivo)
+    return jsonify({"ok": True, "status": status})
 
 
 # ------------------------------------------------------------------ áreas

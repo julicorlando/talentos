@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EtapasVaga, ResultadoEtapas, SelosEtapas } from '../../components/Etapas'
 import Compartilhar from '../../components/Compartilhar'
 import { SeloPcD, SimboloPcD } from '../../components/Pcd'
@@ -104,7 +104,14 @@ export function VagasGestao({ base }) {
         </div>
       )}
       {editando && <VagaForm vaga={editando === 'nova' ? null : editando} onFechar={() => setEditando(null)}
-        onSalvo={(r) => { setEditando(null); toast(r?.avisos_enviados ? `Vaga salva. ${r.avisos_enviados} candidato(s) com currículo desatualizado foram avisados por e-mail.` : 'Vaga salva.'); recarregar() }} />}
+        onSalvo={(r) => {
+          const nova = !editando?.id
+          setEditando(null)
+          toast([nova ? 'Vaga publicada.' : 'Vaga salva.', r?.sugestoes ? `${r.sugestoes} currículo(s) do banco combinam com ela.` : '',
+            r?.avisos_enviados ? `${r.avisos_enviados} candidato(s) foram avisados por e-mail.` : ''].filter(Boolean).join(' '))
+          if (nova && r?.id) navegar(`${base}/vagas/${r.id}${r.sugestoes ? '#sugestoes' : ''}`)
+          else recarregar()
+        }} />}
     </>
   )
 }
@@ -192,6 +199,7 @@ export function VagaCandidatos({ id, base }) {
         </div>
       )}
       {aberto && <CandidatoGaveta id={aberto} onFechar={() => { setAberto(null); recarregar() }} />}
+      <SugestoesBanco vaga={vaga} onMudou={recarregar} />
       {editando && <VagaForm vaga={vaga} onFechar={() => setEditando(false)} onSalvo={() => { setEditando(false); recarregar() }} />}
       {agendar && <AgendarEntrevista candidatura={agendar} onFechar={() => setAgendar(null)} onSalvo={(msg) => { setAgendar(null); toast(msg); recarregar() }} />}
       {compartilhar && <Modal titulo="Compartilhar vaga" onFechar={() => setCompartilhar(false)} largura={560}>
@@ -833,6 +841,45 @@ export function ResumoPreferencia() {
       <label className="check"><input type="checkbox" checked={!!usuario.receber_resumo}
         onChange={async (e) => { const r = await api.put('/auth/preferencias', { receber_resumo: e.target.checked }); setUsuario({ ...usuario, ...r }); toast('Preferência salva.') }} />
         <span>Receber todo dia, às 8h, um resumo com as <b>novas candidaturas</b>, <b>respostas a entrevistas</b> e <b>currículos indicados</b> para mim (só quando houver novidade).</span></label>
+    </div>
+  )
+}
+
+
+// ------------------------------------------------------------------ currículos do banco que combinam com a vaga
+function SugestoesBanco({ vaga, onMudou }) {
+  const toast = useToast()
+  const { dados, carregando, recarregar } = useDados(() => api.get(`/recrutamento/vagas/${vaga.id}/sugestoes`), [vaga.id])
+  const [aberto, setAberto] = useState(null)
+  const [ocupado, setOcupado] = useState(null)
+  const ref = useRef(null)
+  useEffect(() => { if (dados && location.hash === '#sugestoes') ref.current?.scrollIntoView({ behavior: 'smooth' }) }, [dados])
+  if (vaga.status === 'encerrada') return null
+  const agir = async (c, acao) => {
+    setOcupado(c.id + acao)
+    try { const r = await api.post(`/recrutamento/vagas/${vaga.id}/sugestoes/${c.id}/${acao}`); toast(r.mensagem); recarregar(); if (acao === 'adicionar') onMudou() }
+    catch (e) { toast(e.message, 'erro') } finally { setOcupado(null) }
+  }
+  return (
+    <div className="cartao" id="sugestoes" ref={ref} style={{ marginTop: 22 }}>
+      <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-verde)' }} />
+        <h2>Currículos do banco que combinam{dados?.itens?.length ? <span className="tag teal" style={{ marginLeft: 8 }}>{dados.itens.length}</span> : null}</h2></div>
+      {carregando && !dados ? <Carregando /> : !dados.tem_area ? <Vazio>Defina a <b>área</b> da vaga (em Editar vaga) para o sistema sugerir currículos do banco.</Vazio>
+        : dados.itens.length === 0 ? <Vazio>Nenhum currículo do banco com interesse ou experiência em {dados.area} além de quem já se candidatou.</Vazio> : <>
+        <p className="small muted" style={{ marginTop: 0 }}>Pessoas do banco de talentos com interesse ou experiência em <b>{dados.area}</b> (declarada ou identificada no currículo), ordenadas pela triagem. <b>Convidar</b> envia um e-mail com o link da vaga; <b>Adicionar</b> coloca a pessoa direto na lista de candidatos.</p>
+        <div className="tabela-wrap"><table className="tabela">
+          <thead><tr><th>Nota</th><th>Pessoa</th><th className="col-sec">Escolaridade</th><th>CV</th><th /></tr></thead>
+          <tbody>{dados.itens.map((c) => <tr key={c.id} className="clicavel" onClick={() => setAberto(c.id)}>
+            <td><Score valor={c.score} motivos={c.motivos} /></td>
+            <td><b>{c.nome}</b>{c.importado && <span className="tag amarelo" style={{ marginLeft: 6 }}>PDF</span>}
+              <div className="small muted">{[c.cidade, c.bairro].filter(Boolean).join(' · ')}{c.convidado_em ? ` · convidado(a) em ${dataBR(c.convidado_em)}` : ''}</div></td>
+            <td className="col-sec">{c.escolaridade_label}</td>
+            <td>{c.tem_cv ? <a href={`/api/recrutamento/candidatos/${c.id}/cv`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a> : '—'}</td>
+            <td onClick={(e) => e.stopPropagation()}><div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+              {c.pode_convidar && !c.convidado_em && <button className="btn sec sm" disabled={!!ocupado} onClick={() => agir(c, 'convidar')}>Convidar</button>}
+              <button className="btn sm" disabled={!!ocupado} onClick={() => agir(c, 'adicionar')}>Adicionar</button></div></td>
+          </tr>)}</tbody></table></div></>}
+      {aberto && <CandidatoGaveta id={aberto} onFechar={() => setAberto(null)} onAlterado={recarregar} />}
     </div>
   )
 }

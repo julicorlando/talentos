@@ -1,13 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 
 export const Faixa = () => <div className="faixa" aria-hidden="true"><span /><span /><span /><span /><span /></div>
 
 export function Campo({ label, ajuda, children, className = '' }) {
+  const base = useId()
+  const lista = Children.toArray(children)
+  const unico = lista.length === 1 && isValidElement(lista[0]) && ['input', 'select', 'textarea'].includes(lista[0].type) ? lista[0] : null
+  const id = unico ? (unico.props.id || base) : null
+  const idAjuda = ajuda ? base + '-ajuda' : undefined
   return (
     <div className={'campo ' + className}>
-      {label && <label>{label}</label>}
-      {children}
-      {ajuda && <span className="ajuda">{ajuda}</span>}
+      {label && <label htmlFor={id || undefined}>{label}</label>}
+      {unico ? cloneElement(unico, { id, 'aria-describedby': unico.props['aria-describedby'] || idAjuda }) : children}
+      {ajuda && <span className="ajuda" id={idAjuda}>{ajuda}</span>}
     </div>
   )
 }

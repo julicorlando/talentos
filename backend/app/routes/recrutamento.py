@@ -57,6 +57,8 @@ def candidato_no_escopo(uid):
     if g.user["loja_id"] and q("""SELECT 1 FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id
                                   WHERE c.candidato_id = ? AND v.loja_id = ?""", (uid, g.user["loja_id"]), one=True):
         return True
+    if g.user["loja_id"] and sugerido_para_loja(uid, g.user["loja_id"]):
+        return True
     if not g.user["ver_banco"]:
         return False
     c = q("SELECT no_banco FROM candidatos WHERE user_id = ?", (uid,), one=True)
@@ -64,6 +66,93 @@ def candidato_no_escopo(uid):
         return False
     perm = areas_permitidas()
     return perm is None or bool(set(perm) & set(areas_do_candidato(uid)))
+
+
+# ------------------------------------------------------------------ sugestões do banco para cada vaga
+def areas_relacionadas(cand):
+    """Áreas declaradas pelo candidato + áreas que a análise do currículo identificou."""
+    ids = set(areas_do_candidato(cand["user_id"] if "user_id" in cand else cand["id"]))
+    analise = cand.get("cv_analise")
+    if isinstance(analise, str):
+        analise = etapas.carrega_json(analise, {})
+    nomes = set((analise or {}).get("areas") or [])
+    if nomes:
+        ids |= {a["id"] for a in q(f"SELECT id FROM areas WHERE nome IN ({','.join('?' * len(nomes))})", tuple(nomes))}
+    return ids
+
+
+SQL_BANCO_SUGESTOES = """SELECT u.id, u.nome, u.email, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id
+                         WHERE u.role = 'candidato' AND u.ativo = 1 AND cd.no_banco = 1
+                           AND (u.email_verificado = 1 OR cd.origem = 'importado')"""
+
+
+def sugestoes_para_vaga(vaga, limite=40):
+    """Currículos do banco com área relacionada à vaga, ordenados pela triagem. Sem área na vaga, não há sugestão."""
+    if not vaga.get("area_id"):
+        return []
+    ja = {r["candidato_id"] for r in q("SELECT candidato_id FROM candidaturas WHERE vaga_id = ?", (vaga["id"],))}
+    convidados = {r["candidato_id"]: r["created_at"] for r in q("SELECT candidato_id, created_at FROM convites_vaga WHERE vaga_id = ?", (vaga["id"],))}
+    out = []
+    for r in q(SQL_BANCO_SUGESTOES):
+        if r["id"] in ja or vaga["area_id"] not in areas_relacionadas(r):
+            continue
+        score, motivos = calcula(r, areas_do_candidato(r["id"]), vaga)
+        out.append({"id": r["id"], "nome": r["nome"], "cidade": r.get("cidade"), "bairro": r.get("bairro"),
+                    "escolaridade_label": formata_candidato(dict(r), [], False).get("escolaridade_label"),
+                    "score": score, "motivos": motivos, "tem_cv": bool(r.get("cv_arquivo")),
+                    "importado": r.get("origem") == "importado", "pode_convidar": not r["email"].endswith(".invalid"),
+                    "convidado_em": convidados.get(r["id"]), "atualizado": r.get("updated_at")})
+    out.sort(key=lambda i: -i["score"])
+    return out[:limite]
+
+
+def sugerido_para_loja(uid, loja_id):
+    """O lojista pode abrir o perfil de quem aparece nas sugestões das vagas abertas da loja dele."""
+    vagas = q("SELECT area_id FROM vagas WHERE loja_id = ? AND status IN ('aberta','pausada') AND area_id IS NOT NULL", (loja_id,))
+    if not vagas:
+        return False
+    c = q("""SELECT u.id, cd.* FROM users u JOIN candidatos cd ON cd.user_id = u.id
+             WHERE u.id = ? AND u.role = 'candidato' AND cd.no_banco = 1""", (uid,), one=True)
+    return bool(c) and bool({v["area_id"] for v in vagas} & areas_relacionadas(c))
+
+
+@bp.get("/vagas/<int:vid>/sugestoes")
+@requer("admin", "lojista", "interno")
+def sugestoes(vid):
+    vaga = vaga_no_escopo(vid)
+    if not vaga:
+        return erro("Vaga não encontrada.", 404)
+    itens = sugestoes_para_vaga(vaga)
+    auditar("viu_sugestoes", f"vaga:{vid}", f"{len(itens)} sugestão(ões)")
+    return jsonify({"tem_area": bool(vaga.get("area_id")), "area": vaga.get("area_nome"), "itens": itens})
+
+
+@bp.post("/vagas/<int:vid>/sugestoes/<int:uid>/<acao>")
+@requer("admin", "lojista", "interno")
+def agir_sugestao(vid, uid, acao):
+    vaga = vaga_no_escopo(vid)
+    if not vaga or acao not in ("convidar", "adicionar"):
+        return erro("Vaga não encontrada.", 404)
+    sug = {s["id"]: s for s in sugestoes_para_vaga(vaga, limite=10000)}
+    if uid not in sug:
+        return erro("Este currículo não está entre as sugestões da vaga.", 404)
+    cand = q("SELECT id, nome, email FROM users WHERE id = ?", (uid,), one=True)
+    if acao == "convidar":
+        if not sug[uid]["pode_convidar"]:
+            return erro("Este currículo não tem e-mail. Use “Adicionar à vaga”.")
+        if sug[uid]["convidado_em"]:
+            return erro("Esta pessoa já foi convidada para a vaga.")
+        x("INSERT INTO convites_vaga (vaga_id, candidato_id, convidado_por, created_at) VALUES (?,?,?,?)", (vid, uid, g.user["id"], agora()))
+        loja = "Shopping Carpina" if vaga["confidencial"] or not vaga.get("loja_nome") else vaga["loja_nome"]
+        link = f"{current_app.config['PUBLIC_URL']}/vagas/{vid}?o=convite"
+        mailer.enviar_lote([mailer.montar_convite_vaga(cand["email"], cand["nome"], vaga["titulo"], loja, link)])
+        auditar("convidou_para_vaga", f"candidato:{uid}", f"vaga {vid}")
+        return jsonify({"ok": True, "mensagem": f"Convite enviado para {cand['nome'].split(' ')[0]}."})
+    now = agora()
+    x("""INSERT INTO candidaturas (vaga_id, candidato_id, score, origem, created_at, updated_at)
+         VALUES (?,?,?,'banco',?,?)""", (vid, uid, sug[uid]["score"], now, now))
+    auditar("adicionou_do_banco", f"candidato:{uid}", f"vaga {vid}")
+    return jsonify({"ok": True, "mensagem": f"{cand['nome'].split(' ')[0]} foi adicionado(a) à vaga."})
 
 
 # ------------------------------------------------------------------ vagas
@@ -151,6 +240,7 @@ def criar_vaga():
     if dados["status"] == "aberta":
         out["avisos_enviados"] = avisos.disparar(vid)
         seo.notificar_estado(vid)
+    out["sugestoes"] = len(sugestoes_para_vaga(vaga_no_escopo(vid)))
     return jsonify(out)
 
 

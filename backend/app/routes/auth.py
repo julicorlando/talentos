@@ -92,6 +92,11 @@ def login():
         x("UPDATE users SET falhas_login = ?, bloqueado_ate = ? WHERE id = ?", (falhas, bloqueio, user["id"]))
         return erro("E-mail ou senha incorretos.", 401)
     if not user["ativo"]:
+        cad = q("SELECT status FROM cadastros_loja WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user["id"],), one=True)
+        if cad and cad["status"] == "pendente":
+            return erro("Seu cadastro está em análise pela administração do shopping. Você recebe um e-mail quando for aprovado.", 403)
+        if cad and cad["status"] == "aguardando_email":
+            return erro("Confirme seu e-mail pelo link de cadastro da loja para concluir o cadastro.", 403)
         return erro("Usuário desativado. Procure a administração do shopping.", 403)
     x("UPDATE users SET falhas_login = 0, bloqueado_ate = NULL WHERE id = ?", (user["id"],))
     if user["role"] != "candidato":

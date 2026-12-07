@@ -292,6 +292,28 @@ CREATE TABLE IF NOT EXISTS teste_sessoes (
     PRIMARY KEY (vaga_id, candidato_id)
 );
 
+CREATE TABLE IF NOT EXISTS cadastros_loja (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loja_id INTEGER REFERENCES lojas(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    nova_loja INTEGER NOT NULL DEFAULT 1,
+    dados TEXT NOT NULL,
+    analise TEXT,
+    status TEXT NOT NULL DEFAULT 'aguardando_email',  -- aguardando_email, aprovado_auto, pendente, aprovado, reprovado
+    motivo TEXT DEFAULT '',
+    decidido_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decidido_em TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS convites_vaga (
+    vaga_id INTEGER NOT NULL REFERENCES vagas(id) ON DELETE CASCADE,
+    candidato_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    convidado_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (vaga_id, candidato_id)
+);
+
 CREATE TABLE IF NOT EXISTS rate_limits (
     chave TEXT NOT NULL,
     ts REAL NOT NULL
@@ -390,7 +412,8 @@ def _migrar(conn):
         conn.execute("PRAGMA foreign_keys = ON")
     # 2) colunas novas
     novas = {
-        "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'")],
+        "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'"), ("cnpj", "TEXT"), ("razao_social", "TEXT DEFAULT ''"),
+                  ("telefone", "TEXT DEFAULT ''"), ("email", "TEXT DEFAULT ''"), ("origem", "TEXT NOT NULL DEFAULT 'admin'")],
         "users": [("receber_resumo", "INTEGER NOT NULL DEFAULT 1")],
         "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0"), ("prazo_avisado_em", "TEXT"),
                   ("perguntas", "TEXT"), ("fit_perfil", "TEXT"), ("teste", "TEXT")],

@@ -7,7 +7,7 @@ import AreaAdmin from './pages/admin/Admin'
 import AreaCandidato from './pages/candidato/Candidato'
 import AreaInterno from './pages/interno/Interno'
 import AreaLojista from './pages/lojista/Lojista'
-import { Cadastro, Entrar, Recuperar, TrocarSenhaObrigatoria } from './pages/public/Auth'
+import { Cadastro, CadastroLoja, Entrar, Recuperar, TrocarSenhaObrigatoria } from './pages/public/Auth'
 import Home, { Vagas } from './pages/public/Home'
 import Aviso from './pages/public/Aviso'
 import Dados from './pages/public/Dados'
@@ -46,6 +46,7 @@ export default function App() {
   else if (path === '/privacidade') pagina = <Privacidade />
   else if (path === '/aviso') pagina = <Aviso />
   else if (path === '/dados') pagina = <Dados />
+  else if (path === '/cadastro-loja') { pagina = <CadastroLoja />; rodape = false }
   else if (path === '/entrar') { pagina = <SoVisitante><Entrar /></SoVisitante>; rodape = false }
   else if (path === '/cadastro') { pagina = <SoVisitante><Cadastro /></SoVisitante>; rodape = false }
   else if (path === '/recuperar') { pagina = <Recuperar />; rodape = false }

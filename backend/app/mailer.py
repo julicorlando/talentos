@@ -430,3 +430,40 @@ def data_hora_extenso(inicio):
     from datetime import datetime
     d = datetime.strptime(inicio[:16], "%Y-%m-%dT%H:%M")
     return f"{DIAS_SEMANA[d.weekday()]}, {d.day} de {MESES[d.month - 1]} de {d.year}, às {d:%H:%M}"
+
+
+# ---------------------------------------------------------------- autocadastro de lojas e convites a candidatos
+def montar_loja_admin(para, loja, responsavel, aprovado, itens, link):
+    linhas = "".join(f"<li>{'✔' if i['ok'] else ('?' if i['ok'] is None else '✘')} {i['texto']}</li>" for i in itens)
+    situacao = ("foi <b>aprovado automaticamente</b> (todos os dados conferem)" if aprovado
+                else "está <b>aguardando a sua análise</b>")
+    corpo = f"""<p>Um cadastro de loja pelo link de convite {situacao}.</p>
+<p><b>{loja}</b><br>Responsável: {responsavel}</p><ul style="padding-left:18px">{linhas}</ul>
+<p>{botao(link, "Abrir cadastros de lojas")}</p>"""
+    assunto = f"{'Nova loja cadastrada' if aprovado else 'Cadastro de loja para analisar'}: {loja}"
+    return montar(para, assunto, "Cadastro de loja", corpo, f"{assunto}. {link}")
+
+
+def montar_loja_decisao(para, nome, loja, aprovado, motivo=""):
+    url = current_app.config["PUBLIC_URL"]
+    if aprovado:
+        corpo = f"""<p>Olá, {(nome or '').split(' ')[0]}!</p><p>O cadastro da <b>{loja}</b> no Banco de Talentos do Shopping Carpina
+foi <b>aprovado</b>. Você já pode entrar, publicar vagas e ver os currículos do banco que combinam com cada vaga.</p>
+<p>{botao(f"{url}/entrar", "Entrar no painel da loja")}</p>"""
+        return montar(para, "Cadastro aprovado — Banco de Talentos Shopping Carpina", "Cadastro aprovado", corpo,
+                      f"O cadastro da {loja} foi aprovado. Entre em {url}/entrar")
+    corpo = f"""<p>Olá, {(nome or '').split(' ')[0]}!</p><p>Não foi possível aprovar o cadastro da <b>{loja}</b> no Banco de Talentos.</p>
+{f'<p style="background:#f3f5f7;padding:10px 14px">{motivo}</p>' if motivo else ''}
+<p>Em caso de dúvida, procure a administração do shopping.</p>"""
+    return montar(para, "Cadastro não aprovado — Banco de Talentos Shopping Carpina", "Cadastro não aprovado", corpo,
+                  f"O cadastro da {loja} não foi aprovado. {motivo}")
+
+
+def montar_convite_vaga(para, nome, vaga, loja, link):
+    corpo = f"""<p>Olá, {(nome or '').split(' ')[0]}!</p>
+<p>A <b>{loja}</b> viu o seu perfil no Banco de Talentos do Shopping Carpina e convida você a se candidatar à vaga de
+<b>{vaga}</b>.</p><p>{botao(link, "Ver a vaga e me candidatar")}</p>
+<p style="font-size:13px;color:#5b6478">Você recebeu este convite porque seu currículo está no banco de talentos e tem experiência
+ou interesse na área da vaga.</p>"""
+    return montar(para, f"Convite para a vaga de {vaga} — Shopping Carpina", "Você foi convidado(a) para uma vaga", corpo,
+                  f"A {loja} convida você para a vaga de {vaga}: {link}")
