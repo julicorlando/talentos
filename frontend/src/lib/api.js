@@ -37,4 +37,21 @@ export const qs = (obj) => {
 }
 
 export const dataBR = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR') : ''
+// "hoje", "ontem", "há 5 dias", "há 3 semanas"
+export const haQuanto = (iso) => {
+  if (!iso) return ''
+  const dias = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
+  if (dias <= 0) return 'hoje'
+  if (dias === 1) return 'ontem'
+  if (dias < 14) return `há ${dias} dias`
+  if (dias < 60) return `há ${Math.floor(dias / 7)} semanas`
+  return `em ${new Date(iso).toLocaleDateString('pt-BR')}`
+}
+// prazo: "YYYY-MM-DD" -> "até 04/01" ; dias restantes
+export const prazoInfo = (encerra) => {
+  if (!encerra) return null
+  const fim = new Date(encerra.slice(0, 10) + 'T23:59:59')
+  const dias = Math.ceil((fim.getTime() - Date.now()) / 86400000)
+  return { dias, texto: fim.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) }
+}
 export const dataHoraBR = (iso) => iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''

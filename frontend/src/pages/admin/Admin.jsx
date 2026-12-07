@@ -11,22 +11,22 @@ export default function AreaAdmin() {
   const { usuario } = useAuth()
   const { path, query } = useRota()
   const itens = [
-    { to: '/admin', label: 'Visão geral', icone: <Icone d={ICONES.painel} /> },
-    { to: '/admin/vagas', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
-    { to: '/admin/banco', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
-    { to: '/admin/relatorios', label: 'Relatórios', icone: <Icone d={ICONES.grafico} /> },
-    { to: '/admin/duplicados', label: 'Duplicados', icone: <Icone d={ICONES.duplicado} /> },
-    { to: '/admin/divulgacao', label: 'Divulgação', icone: <Icone d={ICONES.megafone} /> },
-    { to: '/admin/importar', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
-    { to: '/admin/buscar-email', label: 'Buscar em e-mail', icone: <Icone d={ICONES.email} /> },
-    { to: '/admin/lojas', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
-    { to: '/admin/usuarios', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
-    { to: '/admin/areas', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
-    { to: '/admin/auditoria', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
-    { to: '/admin/lgpd', label: 'Privacidade (LGPD)', icone: <Icone d={ICONES.cadeado} /> },
-    { to: '/admin/backups', label: 'Backups', icone: <Icone d={ICONES.backup} /> },
-    { to: '/admin/email', label: 'E-mails e avisos', icone: <Icone d={ICONES.email} /> },
-    { to: '/admin/conta', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
+    { to: '/admin', grupo: 'Recrutamento', label: 'Visão geral', icone: <Icone d={ICONES.painel} /> },
+    { to: '/admin/vagas', grupo: 'Recrutamento', label: 'Vagas', icone: <Icone d={ICONES.vagas} /> },
+    { to: '/admin/banco', grupo: 'Recrutamento', label: 'Candidatos', icone: <Icone d={ICONES.banco} /> },
+    { to: '/admin/importar', grupo: 'Recrutamento', label: 'Importar PDFs', icone: <Icone d={ICONES.upload} /> },
+    { to: '/admin/buscar-email', grupo: 'Recrutamento', label: 'Buscar em e-mail', icone: <Icone d={ICONES.email} /> },
+    { to: '/admin/duplicados', grupo: 'Recrutamento', label: 'Duplicados', icone: <Icone d={ICONES.duplicado} /> },
+    { to: '/admin/relatorios', grupo: 'Resultados', label: 'Relatórios', icone: <Icone d={ICONES.grafico} /> },
+    { to: '/admin/divulgacao', grupo: 'Resultados', label: 'Divulgação', icone: <Icone d={ICONES.megafone} /> },
+    { to: '/admin/lojas', grupo: 'Configurações', label: 'Lojas e setores', icone: <Icone d={ICONES.loja} /> },
+    { to: '/admin/usuarios', grupo: 'Configurações', label: 'Usuários', icone: <Icone d={ICONES.usuarios} /> },
+    { to: '/admin/areas', grupo: 'Configurações', label: 'Áreas', icone: <Icone d={ICONES.tag} /> },
+    { to: '/admin/email', grupo: 'Configurações', label: 'E-mails e avisos', icone: <Icone d={ICONES.email} /> },
+    { to: '/admin/lgpd', grupo: 'Segurança e dados', label: 'Privacidade (LGPD)', icone: <Icone d={ICONES.cadeado} /> },
+    { to: '/admin/backups', grupo: 'Segurança e dados', label: 'Backups', icone: <Icone d={ICONES.backup} /> },
+    { to: '/admin/auditoria', grupo: 'Segurança e dados', label: 'Auditoria', icone: <Icone d={ICONES.escudo} /> },
+    { to: '/admin/conta', grupo: 'Segurança e dados', label: 'Minha conta', icone: <Icone d={ICONES.conta} /> },
   ]
   let pagina = <VisaoGeral />
   const m = casar('/admin/vagas/:id', path)
@@ -51,6 +51,8 @@ export default function AreaAdmin() {
 
 const STATUS_NOMES = { recebida: 'Recebidas', em_analise: 'Em análise', entrevista: 'Entrevista', aprovada: 'Aprovadas', reprovada: 'Não selecionadas', desistiu: 'Desistências' }
 
+const ICONE_PENDENCIA = { aguardando: '⏳', remarcar: '↺', entrevista: '📅', prazo: '⌛', lgpd: '🔒', duplicado: '⧉', backup: '⚠' }
+
 function VisaoGeral() {
   const { dados: d, carregando } = useDados(() => api.get('/admin/painel'))
   if (carregando) return <Carregando />
@@ -59,13 +61,19 @@ function VisaoGeral() {
   return (
     <>
       <div className="cabecalho"><h1>Visão geral</h1><span className="spacer" /><Link to="/admin/vagas" className="btn">Gerenciar vagas</Link></div>
-      <div className="kpis">
-        <div className="kpi"><small>Candidatos ativos</small><b>{d.candidatos}</b><span className="small muted">+{d.candidatos_30d} em 30 dias</span></div>
-        <div className="kpi"><small>Vagas abertas</small><b>{d.vagas_abertas}</b><span className="small muted">{d.lojas} lojas cadastradas</span></div>
-        <div className="kpi"><small>Candidaturas</small><b>{d.candidaturas}</b><span className="small muted">+{d.candidaturas_7d} em 7 dias</span></div>
-        <div className="kpi"><small>Currículos em PDF</small><b>{d.com_cv}</b><span className="small muted">{d.lojistas} usuários de lojas e setores</span></div>
+      <div className="cartao pendencias">
+        <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-laranja)' }} /><h2>Para fazer agora</h2></div>
+        {d.pendencias.length === 0 ? <p className="muted" style={{ margin: 0 }}>Tudo em dia. Nenhuma candidatura parada, entrevista próxima ou pendência de LGPD e backup.</p> :
+          <ul>{d.pendencias.map((p, i) => <li key={i}><Link to={p.link}>
+            <span className={'ic ' + p.tipo} aria-hidden="true">{ICONE_PENDENCIA[p.tipo]}</span>
+            <span><b>{p.texto}</b><small>{p.detalhe}</small></span><span className="ir" aria-hidden="true">›</span></Link></li>)}</ul>}
       </div>
-      <Armazenamento />
+      <div className="kpis">
+        <div className="kpi"><small>Pessoas no banco</small><b>{d.pessoas_banco}</b><span className="small muted">{d.pessoas_banco - d.importados} com conta · {d.importados} importadas</span></div>
+        <div className="kpi"><small>Vagas abertas</small><b>{d.vagas_abertas}</b><span className="small muted">{d.lojas} lojas e setores</span></div>
+        <div className="kpi"><small>Candidaturas</small><b>{d.candidaturas}</b><span className="small muted">{d.candidaturas_7d} nos últimos 7 dias</span></div>
+        <div className="kpi"><small>Entrevistas</small><b>{d.entrevistas_7d}</b><span className="small muted">nos próximos 7 dias</span></div>
+      </div>
       <div className="grid-2">
         <div className="cartao">
           <div className="cartao-titulo"><span className="marca" /><h2>Candidatos por área de interesse</h2></div>
@@ -73,12 +81,14 @@ function VisaoGeral() {
             <div key={a.nome} className="barra-linha"><span>{a.nome}</span><span className="trilho"><i style={{ width: `${(a.total / maxArea) * 100}%` }} /></span><b>{a.total}</b></div>))}</div>
         </div>
         <div className="cartao">
-          <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Funil das candidaturas</h2></div>
+          <div className="cartao-titulo"><span className="marca" style={{ background: 'var(--g-amarelo)' }} /><h2>Situação das candidaturas</h2></div>
           {d.por_status.length === 0 ? <Vazio>Sem candidaturas ainda.</Vazio> :
             <div className="barras">{d.por_status.map((a) => (
               <div key={a.status} className="barra-linha"><span>{STATUS_NOMES[a.status] || a.status}</span><span className="trilho"><i style={{ width: `${(a.total / maxStatus) * 100}%`, background: 'var(--ocre)' }} /></span><b>{a.total}</b></div>))}</div>}
+          <p className="small" style={{ marginBottom: 0 }}><Link to="/admin/relatorios">Ver relatórios completos</Link></p>
         </div>
       </div>
+      <Armazenamento />
     </>
   )
 }

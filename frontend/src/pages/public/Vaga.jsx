@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Compartilhar from '../../components/Compartilhar'
 import { FluxoCandidatura } from '../../components/Etapas'
 import { SeloPcD } from '../../components/Pcd'
@@ -14,6 +14,8 @@ export default function Vaga({ id }) {
   const [enviando, setEnviando] = useState(false)
   const [msg, setMsg] = useState(null)
   const [fluxo, setFluxo] = useState(null)
+  const lateral = useRef(null)
+  const mostrarLateral = () => setTimeout(() => lateral.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
   const { query } = useRota()
 
   // Conta a visualização (1 por visitante por dia) e de onde a pessoa veio
@@ -53,6 +55,7 @@ export default function Vaga({ id }) {
         const p = await api.get('/candidato/perfil')
         if (!p.telefone || !p.escolaridade || !p.cidade) {
           setMsg({ tipo: '', texto: 'Complete seu perfil (telefone, cidade e escolaridade) antes de se candidatar.', perfil: true })
+          mostrarLateral()
           return
         }
         setFluxo({ fit: p.fit_perfil })
@@ -61,6 +64,7 @@ export default function Vaga({ id }) {
       await enviar()
     } catch (e) {
       setMsg({ tipo: '', texto: e.message, perfil: e.data?.codigo === 'perfil_incompleto' })
+      mostrarLateral()
     } finally { setEnviando(false) }
   }
 
@@ -72,20 +76,21 @@ export default function Vaga({ id }) {
           <div className="row" style={{ gap: 10 }}><span className="eyebrow">{v.area_nome || 'Oportunidade'}</span>{v.pcd && <SeloPcD grande />}</div>
           <h1 style={{ fontSize: '2.4rem' }}>{v.titulo}</h1>
           <p className="muted" style={{ fontSize: '1.15rem' }}>{v.loja_nome || 'Shopping Carpina'}{v.loja_segmento && !v.confidencial ? ` · ${v.loja_segmento}` : ''}</p>
-          <div className="tags" style={{ marginBottom: 28 }}>
-            {v.tipo_contrato_label && <span className="tag teal">{v.tipo_contrato_label}</span>}
-            {v.turno_label && <span className="tag amarelo">Turno: {v.turno_label}</span>}
-            {v.escolaridade_label && <span className="tag navy">{v.escolaridade_label}</span>}
-            {v.quantidade > 1 && <span className="tag verde">{v.quantidade} vagas</span>}
-          </div>
+          <dl className="fichas-vaga">
+            {v.tipo_contrato_label && <div><dt>Contrato</dt><dd>{v.tipo_contrato_label}</dd></div>}
+            {v.turno_label && <div><dt>Turno</dt><dd>{v.turno_label}</dd></div>}
+            {v.salario && <div><dt>Remuneração</dt><dd>{v.salario}</dd></div>}
+            {v.escolaridade_label && <div><dt>Escolaridade</dt><dd>{v.escolaridade_label}</dd></div>}
+            {v.quantidade > 1 && <div><dt>Vagas</dt><dd>{v.quantidade}</dd></div>}
+            {v.encerra_em && <div><dt>Inscrições até</dt><dd>{dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}</dd></div>}
+          </dl>
           {v.pcd && <div className="alerta info" style={{ marginBottom: 20, borderColor: '#0055A4', background: '#eef4fa', color: '#0b3c6e' }}>
             Vaga destinada a <b>pessoas com deficiência (PcD)</b>. Ao se candidatar, marque a opção PcD no seu perfil.</div>}
           {v.descricao && <><h3>Sobre a vaga</h3><p className="texto-longo">{v.descricao}</p></>}
           {v.requisitos && <><h3>Requisitos</h3><p className="texto-longo">{v.requisitos}</p></>}
           {v.beneficios && <><h3>Benefícios</h3><p className="texto-longo">{v.beneficios}</p></>}
         </div>
-        <aside className="cartao lateral-vaga">
-          {v.salario && <p><span className="rotulo">Remuneração</span><br />{v.salario}</p>}
+        <aside className="cartao lateral-vaga" ref={lateral}>
           <p className="muted small">Publicada em {dataBR(v.created_at)}{v.encerra_em ? ` · inscrições até ${dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}` : ''}</p>
           {v.status === 'aberta' && !v.inscricoes_abertas
             ? <Alerta tipo="aviso">As inscrições para esta vaga foram encerradas{v.encerra_em ? ` em ${dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}` : ''}. Deixe seu currículo no banco de talentos para as próximas oportunidades.</Alerta>
@@ -107,6 +112,11 @@ export default function Vaga({ id }) {
           </div>}
         </aside>
       </div>
+      {v.status === 'aberta' && v.inscricoes_abertas && msg?.tipo !== 'ok' && usuario?.role !== 'admin' && usuario?.role !== 'lojista' && usuario?.role !== 'interno' &&
+        <div className="barra-candidatar">
+          <div><b>{v.titulo}</b><span>{v.encerra_em ? `Inscrições até ${dataBR(v.encerra_em.slice(0, 10) + 'T12:00:00')}` : 'Inscrições abertas'}</span></div>
+          <button className="btn" onClick={candidatar} disabled={enviando}>{usuario ? 'Candidatar-me' : 'Entrar e candidatar'}</button>
+        </div>}
     </section>
   )
 }

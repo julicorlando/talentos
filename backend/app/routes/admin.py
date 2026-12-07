@@ -1,12 +1,13 @@
 import os
 import secrets
+from datetime import timedelta
 import string
 
 from flask import Blueprint, current_app, g, jsonify, request
 
 from .. import avisos, backup, lgpd, mailer
 from .. import tarefas as tarefas_mod
-from ..db import agora, q, x
+from ..db import agora_local, agora, q, x
 from ..security import auditar, erro, hash_senha, requer
 from ..servicos import caminho_cv
 from .auth import EMAIL_RE
@@ -34,7 +35,61 @@ def painel():
         "lojas": n("SELECT COUNT(*) n FROM lojas WHERE ativo = 1"),
         "lojistas": n("SELECT COUNT(*) n FROM users WHERE role IN ('lojista','interno') AND ativo = 1"),
         "por_area": por_area, "por_status": por_status, "cadastros_30d": cadastros,
+        "pessoas_banco": n("""SELECT COUNT(*) n FROM users u JOIN candidatos cd ON cd.user_id = u.id
+                              WHERE u.role = 'candidato' AND (u.email_verificado = 1 OR cd.origem = 'importado')"""),
+        "importados": n("SELECT COUNT(*) n FROM candidatos WHERE origem = 'importado'"),
+        "entrevistas_7d": n("""SELECT COUNT(*) n FROM entrevistas WHERE status IN ('agendada','confirmada','remarcar')
+                               AND inicio >= ? AND inicio < ?""", (agora_local().strftime("%Y-%m-%dT%H:%M"),
+                                                                    (agora_local() + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M"))),
+        "pendencias": _pendencias(),
     })
+
+
+def _pendencias():
+    """O que precisa de atenção agora: candidaturas paradas, entrevistas, prazos, LGPD, duplicados e backup."""
+    from ..rotinas import ultima_execucao
+    agora_l = agora_local()
+    itens = []
+    paradas = q("""SELECT v.id, v.titulo, COUNT(*) AS n FROM candidaturas c JOIN vagas v ON v.id = c.vaga_id
+                   WHERE c.status = 'recebida' AND v.status != 'encerrada' AND c.created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 day')
+                   GROUP BY v.id ORDER BY n DESC""")
+    for p in paradas:
+        itens.append({"tipo": "aguardando", "texto": f"{p['n']} candidatura(s) esperando resposta há mais de 3 dias",
+                      "detalhe": p["titulo"], "link": f"/admin/vagas/{p['id']}"})
+    ents = q("""SELECT e.inicio, e.status, u.nome, v.titulo, v.id AS vaga_id FROM entrevistas e
+                JOIN candidaturas c ON c.id = e.candidatura_id JOIN users u ON u.id = c.candidato_id JOIN vagas v ON v.id = c.vaga_id
+                WHERE (e.status IN ('agendada','confirmada') AND e.inicio >= ? AND e.inicio < ?) OR e.status = 'remarcar'
+                ORDER BY e.status = 'remarcar' DESC, e.inicio""",
+             (agora_l.strftime("%Y-%m-%dT%H:%M"), (agora_l + timedelta(days=2)).strftime("%Y-%m-%dT23:59")))
+    hoje = agora_l.strftime("%Y-%m-%d")
+    amanha = (agora_l + timedelta(days=1)).strftime("%Y-%m-%d")
+    for e in ents:
+        if e["status"] == "remarcar":
+            itens.append({"tipo": "remarcar", "texto": f"{e['nome']} pediu outro horário de entrevista", "detalhe": e["titulo"],
+                          "link": f"/admin/vagas/{e['vaga_id']}"})
+        else:
+            dia = "hoje" if e["inicio"][:10] == hoje else "amanhã" if e["inicio"][:10] == amanha else f"em {e['inicio'][8:10]}/{e['inicio'][5:7]}"
+            itens.append({"tipo": "entrevista", "texto": f"Entrevista com {e['nome']} {dia} às {e['inicio'][11:16]}",
+                          "detalhe": e["titulo"] + (" · confirmada" if e["status"] == "confirmada" else " · sem confirmação"),
+                          "link": f"/admin/vagas/{e['vaga_id']}"})
+    for v in q("""SELECT id, titulo FROM vagas WHERE status = 'aberta' AND encerra_em IS NOT NULL AND encerra_em != ''
+                  AND substr(encerra_em, 1, 10) < ?""", (hoje,)):
+        itens.append({"tipo": "prazo", "texto": "Inscrições encerradas: falta concluir o processo e encerrar a vaga",
+                      "detalhe": v["titulo"], "link": f"/admin/vagas/{v['id']}"})
+    sem_aviso = len(lgpd.importados_pendentes())
+    if sem_aviso:
+        itens.append({"tipo": "lgpd", "texto": f"{sem_aviso} currículo(s) importado(s) ainda sem o aviso da LGPD",
+                      "detalhe": "Privacidade (LGPD)", "link": "/admin/lgpd"})
+    dup = q("""SELECT COUNT(*) n FROM (SELECT lower(trim(u.nome)) k FROM users u WHERE u.role = 'candidato'
+               GROUP BY k HAVING COUNT(*) > 1)""", one=True)["n"]
+    if dup:
+        itens.append({"tipo": "duplicado", "texto": f"{dup} pessoa(s) aparecem mais de uma vez no banco",
+                      "detalhe": "Perfis duplicados", "link": "/admin/duplicados"})
+    ultimo = ultima_execucao("backup")
+    if current_app.config.get("ROTINAS") and (not ultimo or ultimo < (agora_l - timedelta(days=2)).strftime("%Y-%m-%d")):
+        itens.append({"tipo": "backup", "texto": "O backup automático não roda há mais de 2 dias", "detalhe": "Backups",
+                      "link": "/admin/backups"})
+    return itens
 
 
 # ------------------------------------------------------------------ lojas

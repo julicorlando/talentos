@@ -1151,3 +1151,11 @@ def test_ia_situacionais(app, monkeypatch):
         ia = etapas.carrega_json(db.execute("SELECT ia_respostas FROM candidaturas WHERE id = ?", (cid,)).fetchone()[0])
     assert ia["nota"] == 5 and ia["destaque"] and rodou
     app.config["TESTING"] = True
+
+
+def test_painel_pendencias(app):
+    adm = _admin(app)
+    _importa(adm, CV)
+    d = adm.get("/api/admin/painel").json
+    assert d["pessoas_banco"] == 1 and d["importados"] == 1 and d["entrevistas_7d"] == 0
+    assert any(p["tipo"] == "lgpd" and p["link"] == "/admin/lgpd" for p in d["pendencias"])

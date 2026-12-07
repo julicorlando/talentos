@@ -157,20 +157,23 @@ export function VagaCandidatos({ id, base }) {
           })}
         </div>
       </div>
-      <Alerta tipo="info">Cada mudança de etapa (<b>Análise → Entrevista → Proposta → Contratação</b>) envia um e-mail automático ao candidato e atualiza a barra de progresso dele. Ao <b>encerrar</b>, ele recebe um agradecimento e continua no banco de talentos.</Alerta>
-      <div style={{ height: 10 }} />
-      <Alerta tipo="info">Os candidatos estão ordenados pela <b>aderência</b> calculada na triagem automática (área, palavras-chave, escolaridade, turno, localização e disponibilidade). Passe o mouse sobre a nota para ver os critérios atendidos.</Alerta>
+      <details className="ajuda-curta">
+        <summary>Como funciona a nota e as etapas</summary>
+        <p>A <b>nota</b> junta a triagem do perfil (área, palavras-chave, escolaridade, turno, cidade e disponibilidade) com o teste, o fit cultural e as perguntas da vaga, quando houver. Quem não atende a uma pergunta obrigatória aparece no fim, sinalizado. Passe o mouse sobre a nota para ver os critérios.</p>
+        <p>Cada mudança de etapa (Análise, Entrevista, Proposta, Contratação) envia um e-mail ao candidato e atualiza a barra de progresso dele. Ao <b>encerrar</b>, ele recebe um agradecimento e continua no banco de talentos.</p>
+      </details>
       {lista.length === 0 ? <div style={{ marginTop: 16 }}><Vazio>Nenhuma candidatura {filtro ? 'nesta situação' : 'ainda'}.</Vazio></div> : (
         <div className="cartao tabela-wrap" style={{ marginTop: 16 }}>
           <table className="tabela">
-            <thead><tr><th title="Triagem do perfil + teste + fit + perguntas">Nota</th><th>Candidato</th><th>Cidade</th><th>Escolaridade</th><th>CV</th><th>Entrevista</th><th>Etapa do processo</th></tr></thead>
+            <thead><tr><th title="Triagem do perfil + teste + fit + perguntas">Nota</th><th>Candidato</th><th className="col-sec">Cidade</th><th className="col-sec">Escolaridade</th><th>CV</th><th>Entrevista</th><th>Etapa do processo</th></tr></thead>
             <tbody>{lista.map((c) => (
               <tr key={c.candidatura_id} className="clicavel" onClick={() => setAberto(c.id)}>
                 <td><Score valor={c.etapas?.nota_geral ?? c.score} motivos={[`Perfil: ${c.score}`, ...c.motivos]} /></td>
-                <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b><div className="small muted">{c.motivos.slice(0, 2).join(' · ')}</div>
+                <td><b>{c.favorito && <span title="Favorito" style={{ color: '#EABC00' }}>★ </span>}{c.nome}</b><div className="small muted so-largo">{c.motivos.slice(0, 2).join(' · ')}</div>
+                  <div className="small muted so-estreito">{[c.cidade, c.escolaridade_label].filter(Boolean).join(' · ')}</div>
                   <SelosEtapas e={c.etapas} /></td>
-                <td>{c.cidade}</td>
-                <td>{c.escolaridade_label}</td>
+                <td className="col-sec">{c.cidade}</td>
+                <td className="col-sec">{c.escolaridade_label}</td>
                 <td>{c.tem_cv ? <a href={`/api/recrutamento/candidatos/${c.id}/cv`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a> : '—'}</td>
                 <td onClick={(e) => e.stopPropagation()} style={{ minWidth: 150 }}>
                   {c.entrevista ? <button className="link-btn" onClick={() => setAgendar(c)}><EntrevistaResumo e={c.entrevista} /></button>
@@ -279,6 +282,9 @@ export function BancoTalentos({ query }) {
   const [aberto, setAberto] = useState(null)
   const [revisar, setRevisar] = useState(false)
   const [limpar, setLimpar] = useState(false)
+  const [maisFiltros, setMaisFiltros] = useState(false)
+  const extrasAtivos = ['escolaridade', 'turno', 'cidade', 'setor', 'marcador', 'origem'].filter((k) => f[k]).length
+    + ['disponibilidade_imediata', 'primeiro_emprego', 'pcd', 'com_cv', 'favoritos', 'meu_setor'].filter((k) => f[k]).length
   const fAtrasado = useAtraso(f)
   const { dados: vagas } = useDados(() => api.get('/recrutamento/vagas?status=aberta'))
   const { dados: marcadores } = useDados(() => api.get('/recrutamento/marcadores'))
@@ -302,6 +308,9 @@ export function BancoTalentos({ query }) {
           <Campo label="Comparar com a vaga (triagem)"><select className="input" value={f.vaga_id} onChange={set('vaga_id')}>
             <option value="">— nenhuma —</option>{vagas?.map((v) => <option key={v.id} value={v.id}>{v.titulo}{admin && v.loja_nome ? ` · ${v.loja_nome}` : ''}</option>)}</select></Campo>
           <Campo label="Área"><select className="input" value={f.area} onChange={set('area')}><option value="">Todas permitidas</option>{opcoes?.areas.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select></Campo>
+          <div className="mais-filtros span-3"><button type="button" className="link-btn" aria-expanded={maisFiltros} onClick={() => setMaisFiltros(!maisFiltros)}>
+            {maisFiltros ? 'Menos filtros' : 'Mais filtros'}{extrasAtivos > 0 && ` (${extrasAtivos} em uso)`}</button></div>
+          {(maisFiltros || extrasAtivos > 0) && <>
           <Campo label="Escolaridade mínima"><select className="input" value={f.escolaridade} onChange={set('escolaridade')}><option value="">Qualquer</option>{opcoes?.escolaridades.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Turno"><select className="input" value={f.turno} onChange={set('turno')}><option value="">Qualquer</option>{opcoes?.turnos.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}</select></Campo>
           <Campo label="Cidade"><input className="input" value={f.cidade} onChange={set('cidade')} /></Campo>
@@ -319,6 +328,7 @@ export function BancoTalentos({ query }) {
             <label className="check"><input type="checkbox" checked={f.favoritos} onChange={set('favoritos')} />★ Só meus favoritos</label>
             {admin && <label className="check"><input type="checkbox" checked={f.somente_banco === '1'} onChange={(e) => setF({ ...f, somente_banco: e.target.checked ? '1' : '0' })} />Só quem está no banco</label>}
           </div>
+          </>}
         </div>
       </div>
       {erro ? <Alerta>{erro}</Alerta> : carregando && !dados ? <Carregando /> : (

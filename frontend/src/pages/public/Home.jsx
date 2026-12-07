@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { ArteFaixas, ArteHero } from '../../components/Arte'
 import { SeloPcD, SimboloPcD } from '../../components/Pcd'
 import { Carregando, Vazio, useAtraso, useDados } from '../../components/ui'
-import { api, qs } from '../../lib/api'
+import { api, haQuanto, prazoInfo, qs } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Link, navegar } from '../../lib/router'
 
+const novaVaga = (v) => v.created_at && Date.now() - new Date(v.created_at).getTime() < 4 * 86400000
+
 export function VagaCard({ v }) {
+  const prazo = prazoInfo(v.encerra_em)
   return (
     <Link to={`/vagas/${v.id}`} className="vaga-card">
       {v.pcd && <SeloPcD />}
@@ -19,6 +22,10 @@ export function VagaCard({ v }) {
         {v.quantidade > 1 && <span className="tag navy">{v.quantidade} vagas</span>}
         {v.salario && <span className="tag verde">{v.salario}</span>}
         {v.aderencia != null && <span className="tag laranja">{v.aderencia}% compatível</span>}
+      </div>
+      <div className="vaga-card-rodape">
+        <span>{novaVaga(v) && <b className="nova">Nova</b>}Publicada {haQuanto(v.created_at)}</span>
+        {prazo && <span className={prazo.dias <= 3 ? 'urgente' : ''}>{prazo.dias <= 1 ? 'Inscrições até amanhã' : prazo.dias <= 3 ? `Faltam ${prazo.dias} dias` : `Inscrições até ${prazo.texto}`}</span>}
       </div>
     </Link>
   )
@@ -72,7 +79,7 @@ export default function Home() {
               <button className="btn lg" onClick={() => navegar('/cadastro')}>Cadastrar meu currículo</button>
               <button className="btn lg sec" onClick={() => navegar('/vagas')}>Ver vagas abertas</button>
             </div>
-            {resumo && (
+            {resumo && resumo.vagas_abertas >= 3 && (
               <div className="numeros">
                 <div><b>{resumo.vagas_abertas}</b><small>vagas abertas</small></div>
                 <div><b>{resumo.lojas_contratando}</b><small>lojas contratando</small></div>

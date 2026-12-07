@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useAuth, destinoInicial } from '../lib/auth'
-import { Link } from '../lib/router'
+import { Link, useRota } from '../lib/router'
 import { Faixa } from './ui'
 
 export function Header() {
@@ -49,11 +49,18 @@ export function Rodape() {
 }
 
 export function Painel({ itens, perfilNome, perfilTipo, children }) {
+  const lat = useRef(null)
+  const { path } = useRota()
+  // no celular/tablet o menu vira uma faixa rolável: mantém o item atual visível
+  useEffect(() => { lat.current?.querySelector('a.ativo')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [path])
   return (
     <div className="painel">
-      <aside className="lateral">
+      <aside className="lateral" ref={lat}>
         <div className="perfil"><small>{perfilTipo}</small><b>{perfilNome}</b></div>
-        {itens.map((i) => <Link key={i.to} to={i.to} exato={itens.some((o) => o.to !== i.to && o.to.startsWith(i.to + '/'))}>{i.icone}{i.label}</Link>)}
+        {itens.map((i, n) => <Fragment key={i.to}>
+          {i.grupo && i.grupo !== itens[n - 1]?.grupo && <span className="grupo-lat">{i.grupo}</span>}
+          <Link to={i.to} exato={itens.some((o) => o.to !== i.to && o.to.startsWith(i.to + '/'))}>{i.icone}{i.label}</Link>
+        </Fragment>)}
         <div className="rodape-lat">Todo acesso a perfis e currículos fica registrado (LGPD).</div>
       </aside>
       <main className="conteudo">{children}</main>
