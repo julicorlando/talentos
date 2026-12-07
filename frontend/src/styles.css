@@ -509,3 +509,4 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .analise-lista li.ok::before { content: '✔'; color: #3b7d23; }
 .analise-lista li.ruim::before { content: '✘'; color: var(--vermelho); }
 .analise-lista li.duvida::before { content: '?'; color: var(--ocre); }
+.btn.perigo-txt{color:#B42318}.btn.perigo-txt:hover{background:#FEF3F2}

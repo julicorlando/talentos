@@ -1259,3 +1259,12 @@ def test_sugestoes_do_banco(app):
     # vaga sem área: sem sugestões
     v2 = loj.post("/api/recrutamento/vagas", headers=H, json={"titulo": "Ajudante"}).json
     assert loj.get(f"/api/recrutamento/vagas/{v2['id']}/sugestoes").json == {"tem_area": False, "area": None, "itens": []}
+    # apagar vaga: só o admin; candidaturas vão junto, o candidato continua no banco
+    assert loj.delete(f"/api/recrutamento/vagas/{v['id']}", headers=H).status_code == 403
+    assert adm.delete(f"/api/recrutamento/vagas/{v['id']}", headers=H).json["ok"]
+    assert v["id"] not in [x["id"] for x in adm.get("/api/recrutamento/vagas").json]
+    with app.app_context():
+        from app.db import get_db
+        assert get_db().execute("SELECT COUNT(*) FROM candidaturas WHERE vaga_id = ?", (v["id"],)).fetchone()[0] == 0
+    assert loj.get(f"/api/recrutamento/candidatos/{carla['id']}").status_code in (200, 404)
+    assert adm.get(f"/api/recrutamento/candidatos/{carla['id']}").status_code == 200

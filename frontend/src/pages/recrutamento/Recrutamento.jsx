@@ -76,6 +76,7 @@ export function VagasGestao({ base }) {
   const [status, setStatus] = useState('')
   const { dados, carregando, recarregar } = useDados(() => api.get('/recrutamento/vagas' + qs({ status })), [status])
   const [editando, setEditando] = useState(null)
+  const [apagando, setApagando] = useState(null)
   return (
     <>
       <div className="cabecalho">
@@ -98,11 +99,15 @@ export function VagasGestao({ base }) {
                 <td><b>{v.total_candidaturas}</b></td>
                 <td><Status valor={v.status} label={{ aberta: 'Aberta', pausada: 'Pausada', encerrada: 'Encerrada' }[v.status]} /></td>
                 <td>{dataBR(v.created_at)}</td>
-                <td onClick={(e) => e.stopPropagation()}>{podeEditar && <button className="btn ghost sm" onClick={() => setEditando(v)}>Editar</button>}</td>
+                <td onClick={(e) => e.stopPropagation()}><div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>{podeEditar && <button className="btn ghost sm" onClick={() => setEditando(v)}>Editar</button>}
+                  {usuario.role === 'admin' && <button className="btn ghost sm perigo-txt" onClick={() => setApagando(v)} aria-label={`Apagar a vaga ${v.titulo}`}>Apagar</button>}</div></td>
               </tr>))}</tbody>
           </table>
         </div>
       )}
+      {apagando && <Confirmar titulo="Apagar vaga" perigo botao="Apagar vaga" onFechar={() => setApagando(null)}
+        texto={`Apagar definitivamente a vaga "${apagando.titulo}"?${apagando.total_candidaturas ? ` As ${apagando.total_candidaturas} candidatura(s) dela também serão apagadas (os currículos continuam no banco).` : ''} Se quiser só tirar do ar, use Editar e mude a situação para Encerrada.`}
+        onConfirmar={async () => { await api.del(`/recrutamento/vagas/${apagando.id}`); toast('Vaga apagada.'); setApagando(null); recarregar() }} />}
       {editando && <VagaForm vaga={editando === 'nova' ? null : editando} onFechar={() => setEditando(null)}
         onSalvo={(r) => {
           const nova = !editando?.id
