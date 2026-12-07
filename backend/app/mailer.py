@@ -1,3 +1,4 @@
+from html import escape
 import logging
 import smtplib
 import ssl
@@ -114,14 +115,19 @@ e considere trocar sua senha.</p>"""
     enviar(para, f"{codigo} é o seu código — Banco de Talentos Shopping Carpina", titulo, corpo, texto)
 
 
-def enviar_boas_vindas_equipe(para, nome, senha_temp, perfil):
+def enviar_boas_vindas_equipe(para, nome, senha_temp, perfil, convite=None):
     url = current_app.config["PUBLIC_URL"]
-    corpo = f"""<p>Olá, {nome}!</p><p>Você recebeu acesso de <b>{perfil}</b> ao Banco de Talentos do Shopping Carpina.</p>
+    quem = (f"<p><b>{escape(convite[0])}</b> convidou você para a equipe da loja <b>{escape(convite[1])}</b> "
+            f"no Banco de Talentos do Shopping Carpina.</p>") if convite else \
+        f"<p>Você recebeu acesso de <b>{perfil}</b> ao Banco de Talentos do Shopping Carpina.</p>"
+    corpo = f"""<p>Olá, {escape(nome)}!</p>{quem}
 <p><b>Endereço:</b> <a href="{url}/entrar" style="color:{TEAL}">{url}/entrar</a><br>
 <b>E-mail:</b> {para}<br><b>Senha provisória:</b> <code style="font-size:15px">{senha_temp}</code></p>
 <p>No primeiro acesso você deverá definir uma nova senha pessoal.</p>"""
-    texto = f"Acesso ao Banco de Talentos: {url}/entrar\nE-mail: {para}\nSenha provisória: {senha_temp}"
-    enviar(para, "Seu acesso ao Banco de Talentos Shopping Carpina", "Acesso liberado", corpo, texto)
+    texto = (f"{convite[0]} convidou você para a equipe da loja {convite[1]}.\n" if convite else "") + \
+        f"Acesso ao Banco de Talentos: {url}/entrar\nE-mail: {para}\nSenha provisória: {senha_temp}"
+    assunto = f"Convite para a equipe da {convite[1]} no Banco de Talentos" if convite else "Seu acesso ao Banco de Talentos Shopping Carpina"
+    enviar(para, assunto, "Convite para a equipe" if convite else "Acesso liberado", corpo, texto)
 
 
 ETAPAS_EMAIL = [("recebida", "Inscrição"), ("em_analise", "Análise"), ("entrevista", "Entrevista"),

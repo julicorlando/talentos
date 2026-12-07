@@ -286,8 +286,8 @@ def _senha_provisoria():
 
 def _usuario_equipe(u):
     out = {k: u[k] for k in ("id", "nome", "email", "role", "ativo", "loja_id", "ver_banco", "pode_publicar",
-                             "ultimo_login", "created_at", "email_verificado")}
-    for b in ("ativo", "ver_banco", "pode_publicar", "email_verificado"):
+                             "ultimo_login", "created_at", "email_verificado", "gestor_equipe")}
+    for b in ("ativo", "ver_banco", "pode_publicar", "email_verificado", "gestor_equipe"):
         out[b] = bool(out[b])
     out["area_ids"] = [r["area_id"] for r in q("SELECT area_id FROM lojista_areas WHERE user_id = ?", (u["id"],))]
     loja = q("SELECT nome, tipo FROM lojas WHERE id = ?", (u["loja_id"],), one=True) if u["loja_id"] else None
@@ -328,10 +328,11 @@ def criar_usuario():
     if role in ("lojista", "interno") and not loja_id:
         return erro("Selecione a loja ou o setor do usuário.")
     senha = _senha_provisoria()
-    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, trocar_senha, created_at)
-               VALUES (?,?,?,?,?,?,?,1,?)""",
+    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, gestor_equipe, trocar_senha, created_at)
+               VALUES (?,?,?,?,?,?,?,?,1,?)""",
             (email, nome, hash_senha(senha), role, loja_id if role != "admin" else None,
-             1 if d.get("ver_banco") else 0, 1 if d.get("pode_publicar") else 0, agora()))
+             1 if d.get("ver_banco") else 0, 1 if d.get("pode_publicar") else 0,
+             1 if d.get("gestor_equipe") and role == "lojista" else 0, agora()))
     if role != "admin":
         _salva_areas(uid, d.get("area_ids"))
     mailer.enviar_boas_vindas_equipe(email, nome, senha, PERFIL_NOME[role])
@@ -359,11 +360,13 @@ def editar_usuario(uid):
         return erro("Selecione a loja ou o setor do usuário.")
     ativo = (1 if d["ativo"] else 0) if "ativo" in d else u["ativo"]
     tv = u["token_version"] + (1 if not ativo or role != u["role"] else 0)
-    x("""UPDATE users SET nome = ?, role = ?, loja_id = ?, ativo = ?, ver_banco = ?, pode_publicar = ?, token_version = ?
-         WHERE id = ?""",
+    gestor = (1 if d["gestor_equipe"] else 0) if "gestor_equipe" in d else u["gestor_equipe"]
+    x("""UPDATE users SET nome = ?, role = ?, loja_id = ?, ativo = ?, ver_banco = ?, pode_publicar = ?, gestor_equipe = ?,
+         token_version = ? WHERE id = ?""",
       (nome, role, loja_id if role != "admin" else None, ativo,
        (1 if d["ver_banco"] else 0) if "ver_banco" in d else u["ver_banco"],
-       (1 if d["pode_publicar"] else 0) if "pode_publicar" in d else u["pode_publicar"], tv, uid))
+       (1 if d["pode_publicar"] else 0) if "pode_publicar" in d else u["pode_publicar"],
+       gestor if role == "lojista" else 0, tv, uid))
     if "area_ids" in d:
         _salva_areas(uid, d["area_ids"])
     auditar("usuario_editado", f"user:{uid}", u["email"])

@@ -203,8 +203,8 @@ def cadastrar_loja():
                    VALUES (?,?,?,?,'loja',0,?,?,?,'autocadastro',?)""",
                 (loja["nome"], loja["segmento"], loja["luc"], resp["nome"], loja["cnpj"], loja["telefone"], resp["email"], now))
         nova = 1
-    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, ativo, created_at)
-               VALUES (?,?,?,'lojista',?,0,1,0,?)""", (resp["email"], resp["nome"], hash_senha(rp["senha"]), lid, now))
+    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, gestor_equipe, ativo, created_at)
+               VALUES (?,?,?,'lojista',?,0,1,?,0,?)""", (resp["email"], resp["nome"], hash_senha(rp["senha"]), lid, nova, now))
     sid = x("INSERT INTO cadastros_loja (loja_id, user_id, nova_loja, dados, created_at) VALUES (?,?,?,?,?)",
             (lid, uid, nova, json.dumps({"loja": loja, "responsavel": resp}, ensure_ascii=False), now))
     codigo = cria_otp(uid, "verificar")

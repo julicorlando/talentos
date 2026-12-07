@@ -185,7 +185,7 @@ function Usuarios() {
             <td><span className={'tag ' + ({ admin: 'navy', lojista: 'teal', interno: 'amarelo' }[u.role])}>{{ admin: 'Administrador', lojista: 'Lojista', interno: 'Setor interno' }[u.role]}</span>{!u.ativo && <span className="tag" style={{ marginLeft: 4 }}>inativo</span>}</td>
             <td>{u.loja_nome || '—'}</td>
             <td className="small">{u.role === 'admin' ? 'Acesso total' : <>
-              {u.role === 'interno' && <>Importa PDFs<br /></>}{u.pode_publicar ? 'Publica vagas' : 'Só visualiza vagas'}<br />
+              {u.role === 'interno' && <>Importa PDFs<br /></>}{u.pode_publicar ? 'Publica vagas' : 'Só visualiza vagas'}<br />{u.gestor_equipe && <>Gerencia a equipe<br /></>}
               {u.ver_banco ? `Banco: ${u.area_ids.length ? u.area_ids.map((a) => opcoes?.areas.find((x) => x.id === a)?.nome).filter(Boolean).join(', ') : 'todas as áreas'}` : 'Sem acesso ao banco'}</>}</td>
             <td className="small">{u.ultimo_login ? dataHoraBR(u.ultimo_login) : 'Nunca acessou'}</td>
             <td><div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
@@ -207,6 +207,7 @@ function Usuarios() {
         </div>
         {ed.role !== 'admin' && <>
           <label className="check"><input type="checkbox" checked={ed.pode_publicar} onChange={(e) => setEd({ ...ed, pode_publicar: e.target.checked })} />Pode publicar e editar vagas {ed.role === 'interno' ? 'do setor' : 'da loja'}</label>
+          {ed.role === 'lojista' && <label className="check"><input type="checkbox" checked={!!ed.gestor_equipe} onChange={(e) => setEd({ ...ed, gestor_equipe: e.target.checked })} />Gerencia a equipe da loja (convida e remove pessoas)</label>}
           <label className="check"><input type="checkbox" checked={ed.ver_banco} onChange={(e) => setEd({ ...ed, ver_banco: e.target.checked })} />Pode consultar o banco de talentos</label>
           {ed.ver_banco && <Campo label="Áreas que pode consultar no banco" ajuda="Nenhuma selecionada = todas as áreas.">
             <Chips opcoes={(opcoes?.areas || []).map((a) => ({ valor: a.id, label: a.nome }))} valor={ed.area_ids} onChange={(v) => setEd({ ...ed, area_ids: v })} /></Campo>}

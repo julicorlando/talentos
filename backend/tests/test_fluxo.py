@@ -1268,3 +1268,55 @@ def test_sugestoes_do_banco(app):
         assert get_db().execute("SELECT COUNT(*) FROM candidaturas WHERE vaga_id = ?", (v["id"],)).fetchone()[0] == 0
     assert loj.get(f"/api/recrutamento/candidatos/{carla['id']}").status_code in (200, 404)
     assert adm.get(f"/api/recrutamento/candidatos/{carla['id']}").status_code == 200
+
+
+def test_equipe_da_loja(app):
+    import re as _re
+    adm = _admin(app)
+    with app.app_context():
+        from app.db import get_db, agora
+        db = get_db()
+        lid = db.execute("INSERT INTO lojas (nome, created_at) VALUES ('Casa Bela', ?)", (agora(),)).lastrowid
+        outra = db.execute("INSERT INTO lojas (nome, created_at) VALUES ('Outra Loja', ?)", (agora(),)).lastrowid
+        db.commit()
+    r = adm.post("/api/admin/usuarios", headers=H, json={"nome": "Dona Bela", "email": "dona@bela.com", "role": "lojista",
+                                                         "loja_id": lid, "pode_publicar": True, "gestor_equipe": True})
+    assert r.json["gestor_equipe"] is True
+    r2 = adm.post("/api/admin/usuarios", headers=H, json={"nome": "Zé Outro", "email": "ze@outra.com", "role": "lojista",
+                                                          "loja_id": outra, "pode_publicar": True})
+    with app.app_context():
+        from app.db import get_db
+        get_db().execute("UPDATE users SET trocar_senha = 0")
+        get_db().commit()
+    dona = app.test_client(); entrar(app, dona, "dona@bela.com", r.json["senha_provisoria"])
+    eu = dona.get("/api/auth/eu").json
+    assert (eu.get("usuario") or eu)["gestor_equipe"] is True
+    # convida: recebe e-mail com senha provisória e o nome de quem convidou
+    c = dona.post("/api/recrutamento/equipe", headers=H, json={"nome": "Ana Vendedora", "email": "ana@bela.com", "pode_publicar": True})
+    assert c.status_code == 200 and c.json["pode_publicar"] and not c.json["ver_banco"] and c.json["senha_provisoria"]
+    m = [x for x in app.extensions["outbox"] if x["para"] == "ana@bela.com"][-1]
+    assert "Dona Bela" in m["texto"] and "Casa Bela" in m["assunto"]
+    assert dona.post("/api/recrutamento/equipe", headers=H, json={"nome": "Repetida", "email": "ana@bela.com"}).status_code == 400
+    nomes = [x["nome"] for x in dona.get("/api/recrutamento/equipe").json]
+    assert nomes == ["Dona Bela", "Ana Vendedora"]
+    # quem não gerencia não vê nem convida
+    ana = app.test_client(); entrar(app, ana, "ana@bela.com", c.json["senha_provisoria"])
+    with app.app_context():
+        from app.db import get_db
+        get_db().execute("UPDATE users SET trocar_senha = 0 WHERE email = 'ana@bela.com'")
+        get_db().commit()
+    assert ana.get("/api/recrutamento/equipe").status_code == 403
+    assert ana.post("/api/recrutamento/equipe", headers=H, json={"nome": "Intrusa", "email": "x@x.com"}).status_code == 403
+    # não mexe em gente de outra loja, nem em si mesma
+    assert dona.put(f"/api/recrutamento/equipe/{r2.json['id']}", headers=H, json={"pode_publicar": False}).status_code == 404
+    assert dona.delete(f"/api/recrutamento/equipe/{r2.json['id']}", headers=H).status_code == 404
+    assert dona.delete(f"/api/recrutamento/equipe/{r.json['id']}", headers=H).status_code == 400
+    # já entrou: reenviar convite não vale; tirar publicar derruba a sessão dela
+    assert dona.post(f"/api/recrutamento/equipe/{c.json['id']}/reenviar", headers=H).status_code == 400
+    e = dona.put(f"/api/recrutamento/equipe/{c.json['id']}", headers=H, json={"pode_publicar": False})
+    assert e.json["pode_publicar"] is False
+    assert ana.get("/api/recrutamento/vagas").status_code == 401
+    # remover: perde o acesso
+    assert dona.delete(f"/api/recrutamento/equipe/{c.json['id']}", headers=H).json["ok"]
+    assert [x["nome"] for x in dona.get("/api/recrutamento/equipe").json] == ["Dona Bela"]
+    assert app.test_client().post("/api/auth/login", headers=H, json={"email": "ana@bela.com", "senha": "qualquer1"}).status_code == 401

@@ -1042,3 +1042,120 @@ def favoritar(uid):
         return jsonify({"favorito": False})
     x("INSERT INTO favoritos (user_id, candidato_id, created_at) VALUES (?,?,?)", (g.user["id"], uid, agora()))
     return jsonify({"favorito": True})
+
+
+# ------------------------------------------------------------------ equipe da loja (lojista que gerencia)
+def _gestor():
+    u = g.user
+    if u["role"] != "lojista" or not u.get("gestor_equipe") or not u["loja_id"]:
+        return None
+    return u
+
+
+def _membro(u, eu):
+    return {"id": u["id"], "nome": u["nome"], "email": u["email"], "pode_publicar": bool(u["pode_publicar"]),
+            "gestor_equipe": bool(u["gestor_equipe"]), "ver_banco": bool(u["ver_banco"]), "ativo": bool(u["ativo"]),
+            "ultimo_login": u["ultimo_login"], "created_at": u["created_at"], "eu": u["id"] == eu}
+
+
+def _da_minha_equipe(uid, gestor):
+    return q("SELECT * FROM users WHERE id = ? AND role = 'lojista' AND loja_id = ?", (uid, gestor["loja_id"]), one=True)
+
+
+@bp.get("/equipe")
+@requer("lojista")
+def equipe_listar():
+    gestor = _gestor()
+    if not gestor:
+        return erro("Só quem gerencia a equipe da loja pode ver esta página.", 403)
+    rows = q("SELECT * FROM users WHERE role = 'lojista' AND loja_id = ? ORDER BY gestor_equipe DESC, nome", (gestor["loja_id"],))
+    return jsonify([_membro(r, gestor["id"]) for r in rows])
+
+
+@bp.post("/equipe")
+@requer("lojista")
+def equipe_convidar():
+    from .admin import _senha_provisoria
+    from .auth import EMAIL_RE
+    from ..security import hash_senha
+    gestor = _gestor()
+    if not gestor:
+        return erro("Só quem gerencia a equipe da loja pode convidar pessoas.", 403)
+    d = request.get_json(silent=True) or {}
+    nome = (d.get("nome") or "").strip()[:120]
+    email = (d.get("email") or "").strip().lower()
+    if len(nome) < 3 or not EMAIL_RE.match(email):
+        return erro("Informe o nome e um e-mail válido.")
+    if q("SELECT id FROM users WHERE email = ?", (email,), one=True):
+        return erro("Este e-mail já tem cadastro no sistema. Se a pessoa já trabalha em outra loja, fale com a administração do shopping.")
+    if q("SELECT COUNT(*) n FROM users WHERE role = 'lojista' AND loja_id = ?", (gestor["loja_id"],), one=True)["n"] >= 15:
+        return erro("A loja já tem 15 acessos. Remova alguém antes de convidar outra pessoa.")
+    senha = _senha_provisoria()
+    # nunca dá mais do que quem convida tem; ver o banco inteiro continua sendo decisão da administração
+    uid = x("""INSERT INTO users (email, nome, senha_hash, role, loja_id, ver_banco, pode_publicar, gestor_equipe, trocar_senha, created_at)
+               VALUES (?,?,?,'lojista',?,0,?,?,1,?)""",
+            (email, nome, hash_senha(senha), gestor["loja_id"],
+             1 if d.get("pode_publicar") and gestor["pode_publicar"] else 0, 1 if d.get("gestor_equipe") else 0, agora()))
+    loja = q("SELECT nome FROM lojas WHERE id = ?", (gestor["loja_id"],), one=True)
+    mailer.enviar_boas_vindas_equipe(email, nome, senha, "Lojista", convite=(gestor["nome"], loja["nome"] if loja else ""))
+    auditar("equipe_convite", f"user:{uid}", f"{email} por {gestor['email']}")
+    out = _membro(q("SELECT * FROM users WHERE id = ?", (uid,), one=True), gestor["id"])
+    out["senha_provisoria"] = senha
+    return jsonify(out)
+
+
+@bp.put("/equipe/<int:uid>")
+@requer("lojista")
+def equipe_editar(uid):
+    gestor = _gestor()
+    if not gestor:
+        return erro("Só quem gerencia a equipe da loja pode alterar acessos.", 403)
+    if uid == gestor["id"]:
+        return erro("Você não pode alterar o próprio acesso. Peça a outra pessoa que gerencia a equipe ou à administração.")
+    u = _da_minha_equipe(uid, gestor)
+    if not u:
+        return erro("Pessoa não encontrada na equipe da loja.", 404)
+    d = request.get_json(silent=True) or {}
+    publicar = (1 if d["pode_publicar"] and gestor["pode_publicar"] else 0) if "pode_publicar" in d else u["pode_publicar"]
+    gestor_eq = (1 if d["gestor_equipe"] else 0) if "gestor_equipe" in d else u["gestor_equipe"]
+    x("UPDATE users SET pode_publicar = ?, gestor_equipe = ?, token_version = token_version + ? WHERE id = ?",
+      (publicar, gestor_eq, 1 if publicar < u["pode_publicar"] else 0, uid))
+    auditar("equipe_editada", f"user:{uid}", f"publicar={publicar} gestor={gestor_eq} por {gestor['email']}")
+    return jsonify(_membro(q("SELECT * FROM users WHERE id = ?", (uid,), one=True), gestor["id"]))
+
+
+@bp.post("/equipe/<int:uid>/reenviar")
+@requer("lojista")
+def equipe_reenviar(uid):
+    from .admin import _senha_provisoria
+    from ..security import hash_senha
+    gestor = _gestor()
+    if not gestor:
+        return erro("Só quem gerencia a equipe da loja pode reenviar convites.", 403)
+    u = _da_minha_equipe(uid, gestor)
+    if not u or uid == gestor["id"]:
+        return erro("Pessoa não encontrada na equipe da loja.", 404)
+    if u["ultimo_login"]:
+        return erro("Esta pessoa já entrou no sistema. Se esqueceu a senha, ela pode usar 'Esqueci minha senha' na tela de entrada.")
+    senha = _senha_provisoria()
+    x("UPDATE users SET senha_hash = ?, trocar_senha = 1, token_version = token_version + 1 WHERE id = ?", (hash_senha(senha), uid))
+    loja = q("SELECT nome FROM lojas WHERE id = ?", (gestor["loja_id"],), one=True)
+    mailer.enviar_boas_vindas_equipe(u["email"], u["nome"], senha, "Lojista", convite=(gestor["nome"], loja["nome"] if loja else ""))
+    auditar("equipe_convite_reenviado", f"user:{uid}", gestor["email"])
+    return jsonify({"senha_provisoria": senha})
+
+
+@bp.delete("/equipe/<int:uid>")
+@requer("lojista")
+def equipe_remover(uid):
+    gestor = _gestor()
+    if not gestor:
+        return erro("Só quem gerencia a equipe da loja pode remover pessoas.", 403)
+    if uid == gestor["id"]:
+        return erro("Você não pode remover o próprio acesso.")
+    u = _da_minha_equipe(uid, gestor)
+    if not u:
+        return erro("Pessoa não encontrada na equipe da loja.", 404)
+    x("DELETE FROM users WHERE id = ?", (uid,))
+    auditar("equipe_removida", f"user:{uid}", f"{u['email']} por {gestor['email']}")
+    return jsonify({"ok": True})

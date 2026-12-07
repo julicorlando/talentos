@@ -215,6 +215,7 @@ def usuario_publico(u):
     out["pode_publicar"] = bool(out["pode_publicar"])
     out["trocar_senha"] = bool(out["trocar_senha"])
     out["receber_resumo"] = bool(u.get("receber_resumo", 1))
+    out["gestor_equipe"] = bool(u.get("gestor_equipe", 0)) and u["role"] == "lojista"
     if u["role"] in ("lojista", "interno"):
         out["indicados_novos"] = q("SELECT COUNT(*) n FROM indicacoes WHERE para_user_id = ? AND visto_em IS NULL",
                                    (u["id"],), one=True)["n"]

@@ -414,7 +414,7 @@ def _migrar(conn):
     novas = {
         "lojas": [("tipo", "TEXT NOT NULL DEFAULT 'loja'"), ("cnpj", "TEXT"), ("razao_social", "TEXT DEFAULT ''"),
                   ("telefone", "TEXT DEFAULT ''"), ("email", "TEXT DEFAULT ''"), ("origem", "TEXT NOT NULL DEFAULT 'admin'")],
-        "users": [("receber_resumo", "INTEGER NOT NULL DEFAULT 1")],
+        "users": [("receber_resumo", "INTEGER NOT NULL DEFAULT 1"), ("gestor_equipe", "INTEGER NOT NULL DEFAULT 0")],
         "vagas": [("pcd", "INTEGER NOT NULL DEFAULT 0"), ("prazo_avisado_em", "TEXT"),
                   ("perguntas", "TEXT"), ("fit_perfil", "TEXT"), ("teste", "TEXT")],
         "candidaturas": [("etapa_alcancada", "TEXT NOT NULL DEFAULT 'recebida'"), ("origem", "TEXT NOT NULL DEFAULT ''"),
@@ -430,6 +430,15 @@ def _migrar(conn):
         for nome, tipo in cols:
             if nome not in existentes:
                 conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+                if (tabela, nome) == ("users", "gestor_equipe"):
+                    _definir_gestores(conn)
+
+
+def _definir_gestores(conn):
+    """Na primeira vez: em cada loja, o lojista ativo mais antigo passa a gerenciar a equipe."""
+    conn.execute("""UPDATE users SET gestor_equipe = 1 WHERE id IN (
+                      SELECT MIN(u.id) FROM users u JOIN lojas l ON l.id = u.loja_id
+                      WHERE u.role = 'lojista' AND u.ativo = 1 AND l.tipo = 'loja' GROUP BY u.loja_id)""")
 
 
 def _completar_decisoes_lgpd(conn):
